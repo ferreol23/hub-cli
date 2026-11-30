@@ -14,7 +14,13 @@ import { createSession, loadSession, saveSession, listSessions, scratchDir } fro
 
 import { scanAll, skillBlock, loadSkillBody, findMentions, sync as syncSkills, opencodeConfigPath, MANAGED_DIR } from './skills.js';
 
-const VERSION = '0.3.0';
+import { THEMES, ROLES, theme, setTheme, setColor, resetTheme, setAscii, swatch, parseColor, chip, gradient } from './ui/theme.js';
+import { rule, box, glyph, cols } from './ui/layout.js';
+import { MdStream, renderMarkdown } from './ui/markdown.js';
+import { startSpinner } from './ui/spinner.js';
+import { banner } from './ui/banner.js';
+
+const VERSION = '0.4.0';
 
 let skillCache;
 function skillIndex() {
@@ -63,10 +69,10 @@ function parseArgs(argv) {
 }
 
 function help() {
-  const L = (cmd, txt) => `  ${color.cyan(pad(cmd, 34))}${txt}`;
-  console.log(`${color.bold('hub-cli')} ${color.dim('v' + VERSION)} : tous tes modèles, un seul endroit
+  const L = (cmd, txt) => `  ${color.accent(pad(cmd, 34))}${color.muted(txt)}`;
+  console.log(`${banner({ version: VERSION, hint: 'tous tes modèles, un seul endroit' })}
 
-${color.bold('Commandes')}
+${color.bold(color.accent('Commandes'))}
 ${L('hub-cli', 'état de tes comptes')}
 ${L('hub-cli models [fournisseur] [--all]', 'tous les modèles disponibles')}
 ${L('hub-cli accounts', 'état détaillé de chaque compte')}
@@ -82,10 +88,12 @@ ${L('hub-cli run "tâche" -m <modèle> --dir <dossier>', 'agent : lit, écrit, l
 ${L('   (--readonly lecture seule · --yolo tout autorisé)', '')}
 ${L('hub-cli history [mot]', 'historique de toutes les sessions, avec recherche')}
 ${L('hub-cli mcp [list|tools|call|add|import|sync]', 'serveurs MCP (Blender, After Effects, Obsidian…)')}
+${L('hub-cli theme [use <nom>|set <rôle> <couleur>]', 'couleurs de l\'interface (8 thèmes + les tiennes)')}
 
-${color.bold('Fournisseurs')}  codex  claude  oc (OpenCode)  higgsfield  anthropic  openai  google  xai  openrouter
-${color.bold('Modèles')}       fournisseur/modèle, par exemple ${color.cyan('codex/default')}, ${color.cyan('oc/opencode/big-pickle')}, ${color.cyan('claude/sonnet')}
-${color.bold('Alias')}         ${color.cyan('hub')} fait la même chose que ${color.cyan('hub-cli')}
+${color.bold(color.accent('Fournisseurs'))}  codex  claude  oc (OpenCode)  higgsfield  anthropic  openai  google  xai  openrouter
+${color.bold(color.accent('Modèles'))}       fournisseur/modèle, par exemple ${color.accent2('codex/default')}, ${color.accent2('oc/opencode/big-pickle')}, ${color.accent2('claude/sonnet')}
+${color.bold(color.accent('Dans le chat'))}  /aide  /model  /models  /skills  /theme  /clear  /exit
+${color.bold(color.accent('Alias'))}         ${color.accent2('hub')} fait la même chose que ${color.accent2('hub-cli')}
 `);
 }
 
@@ -101,11 +109,12 @@ async function cmdAccounts() {
       return { p, s };
     }),
   );
+  console.log(rule('comptes'));
   for (const { p, s } of rows) {
-    console.log(`  ${s.ok ? OK : KO} ${pad(color.bold(p.id), 22)} ${pad(p.label, 26)} ${color.dim(s.detail)}`);
+    console.log(`  ${s.ok ? OK : KO} ${pad(s.ok ? color.bold(color.text(p.id)) : color.muted(p.id), 22)} ${pad(s.ok ? color.text(p.label) : color.muted(p.label), 26)} ${color.muted(s.detail)}`);
   }
   const ready = rows.filter((r) => r.s.ok).length;
-  console.log(`\n  ${ready}/${rows.length} prêts`);
+  console.log(`\n  ${color.bold(color.accent(`${ready}/${rows.length}`))} ${color.muted('prêts')}`);
 }
 
 async function cmdModels(args) {
@@ -135,7 +144,7 @@ function spawnInherit(cmd, args) {
   return new Promise((resolveP) => {
     const child = spawn(cmd, args, { stdio: 'inherit', windowsHide: false });
     child.on('error', (e) => {
-      console.error(KO, e.message);
+      console.error(`${KO} ${e.message}`);
       resolveP(1);
     });
     child.on('close', (code) => resolveP(code ?? 0));
@@ -205,6 +214,29 @@ async function callModel(spec, messages, { cwd, onToken } = {}) {
   return { id: r.id, text, ms: Date.now() - t0 };
 }
 
+// Attente animée, puis la réponse en Markdown rendu (au fil de l'eau si le modèle le permet)
+async function showAnswer(run) {
+  const sp = startSpinner();
+  const md = new MdStream((s) => process.stdout.write(s));
+  let streamed = false;
+  try {
+    const r = await run((t) => {
+      if (!streamed) {
+        sp.stop();
+        streamed = true;
+      }
+      md.write(t);
+    });
+    sp.stop();
+    if (!streamed) md.write(r.text);
+    md.end();
+    return r;
+  } catch (e) {
+    sp.stop();
+    throw e;
+  }
+}
+
 async function cmdAsk(args) {
   let prompt = args._.join(' ').trim();
   const piped = await readStdin();
@@ -217,33 +249,28 @@ async function cmdAsk(args) {
   const messages = [first];
 
   if (specs.length === 1) {
-    let streamed = false;
-    const r = await callModel(specs[0], messages, {
-      cwd,
-      onToken: (t) => {
-        streamed = true;
-        process.stdout.write(t);
-      },
-    });
-    if (streamed) process.stdout.write('\n');
-    else console.log(r.text);
-    console.error(color.dim(`\n${r.id} · ${fmtMs(r.ms)}`));
+    const r = await showAnswer((onToken) => callModel(specs[0], messages, { cwd, onToken }));
+    console.error(color.muted(`\n  ${r.id} · ${fmtMs(r.ms)}`));
     return;
   }
 
-  console.error(color.dim(`Question envoyée à ${specs.length} modèles…\n`));
+  console.error(color.muted(`  Question envoyée à ${specs.length} modèles…\n`));
+  const sp = startSpinner('Comparaison');
   let failed = 0;
   await Promise.all(
     specs.map(async (spec) => {
       try {
         const r = await callModel(spec, messages, { cwd });
-        console.log(`${color.bold(color.cyan('━━ ' + r.id))} ${color.dim(fmtMs(r.ms))}\n${r.text}\n`);
+        sp.stop();
+        console.log(`${rule(`${r.id} · ${fmtMs(r.ms)}`)}\n${renderMarkdown(r.text, { bullet: true })}\n`);
       } catch (e) {
         failed++;
-        console.log(`${color.bold(color.red('━━ ' + spec))}\n${KO} ${stripAnsi(e.message).split('\n').slice(0, 4).join('\n')}\n`);
+        sp.stop();
+        console.log(`${rule(spec, { labelPaint: color.err })}\n  ${KO} ${color.err(stripAnsi(e.message).split('\n').slice(0, 4).join('\n  '))}\n`);
       }
     }),
   );
+  sp.stop();
   if (failed === specs.length) process.exitCode = 1;
 }
 
@@ -267,6 +294,47 @@ function savePromptLine(line) {
 // Un tour de conversation : commande /… ou message à envoyer au modèle
 async function chatTurn(session, text, current) {
   const { meta } = session;
+  if (text === '/aide' || text === '/help' || text === '/?') {
+    const row = (c, d) => `${color.accent(pad(c, 24))}${color.muted(d)}`;
+    console.log(
+      box(
+        [
+          row('/model <nom>', 'changer de modèle (/model codex/default)'),
+          row('/models', 'lister les modèles'),
+          row('/skills [mot]', 'chercher un skill (@nom le charge)'),
+          row('/theme [nom]', 'changer de thème, ou les lister'),
+          row('/theme set <rôle> <couleur>', 'ta couleur, ex. /theme set accent orange'),
+          row('/clear', 'effacer l\'écran'),
+          row('/exit', 'quitter (Ctrl+C marche aussi)'),
+        ],
+        { title: 'Commandes du chat', paint: color.muted },
+      ),
+    );
+    return {};
+  }
+  if (text.startsWith('/theme')) {
+    const parts = text.slice(6).trim().split(/\s+/).filter(Boolean);
+    try {
+      if (!parts.length) cmdTheme({ _: ['list'], flags: {} });
+      else if (parts[0] === 'set') {
+        setColor(parts[1], parts[2]);
+        console.log(`  ${OK} ${parts[1]} = ${parseColor(parts[2])}`);
+      } else if (parts[0] === 'reset') {
+        resetTheme();
+        console.log(`  ${OK} thème par défaut`);
+      } else {
+        setTheme(parts[0]);
+        console.log(`  ${OK} thème « ${parts[0]} »`);
+      }
+    } catch (e) {
+      console.log(`  ${KO} ${e.message}`);
+    }
+    return {};
+  }
+  if (text === '/clear') {
+    process.stdout.write('\x1b[2J\x1b[3J\x1b[H');
+    return {};
+  }
   if (text.startsWith('/skills')) {
     const f = text.slice(7).trim().toLowerCase();
     const list = [...skillIndex().values()].filter((s) => !f || s.id.includes(f) || s.description.toLowerCase().includes(f));
@@ -299,21 +367,12 @@ async function chatTurn(session, text, current) {
   if (msg.skills) console.log(color.dim(`  skills chargés : ${msg.skills.join(', ')}`));
   meta.messages.push(msg);
   try {
-    let streamed = false;
-    const r = await callModel(current, meta.messages, {
-      cwd: session.dir,
-      onToken: (t) => {
-        streamed = true;
-        process.stdout.write(t);
-      },
-    });
-    if (streamed) process.stdout.write('\n');
-    else console.log(r.text);
-    console.log(color.dim(`  ${r.id} · ${fmtMs(r.ms)}\n`));
+    const r = await showAnswer((onToken) => callModel(current, meta.messages, { cwd: session.dir, onToken }));
+    console.log(color.muted(`  ${r.id} · ${fmtMs(r.ms)}\n`));
     meta.messages.push({ role: 'assistant', content: r.text, model: r.id });
   } catch (e) {
     meta.messages.pop();
-    console.log(`${KO} ${stripAnsi(e.message).split('\n').slice(0, 5).join('\n')}\n`);
+    console.log(`  ${KO} ${color.err(stripAnsi(e.message).split('\n').slice(0, 5).join('\n  '))}\n`);
   }
   saveSession(session);
   return {};
@@ -322,17 +381,17 @@ async function chatTurn(session, text, current) {
 async function chatLoop(session, startModel) {
   let current = startModel;
   const { meta } = session;
-  console.log(
-    `${color.bold('hub-cli chat')} · ${color.cyan(current)} · session ${color.dim(session.dir)}\n` +
-      color.dim('/model <nom>  /models  /exit    (Ctrl+C pour quitter)\n'),
-  );
+  console.log(banner({ version: VERSION, model: current, cwd: session.dir, hint: '/aide pour les commandes · Ctrl+C pour quitter' }));
+  console.log();
   const rl = readline.createInterface({
     input: process.stdin,
     output: process.stdout,
     terminal: Boolean(process.stdin.isTTY),
     history: loadPromptHistory(),
   });
-  rl.setPrompt(color.green('› '));
+  // La couleur de l'invite est relue à chaque fois : /theme la change en direct
+  const setPrompt = () => rl.setPrompt(color.accent(glyph().prompt) + ' ');
+  setPrompt();
   const queue = [];
   let closed = false;
   let wake = null;
@@ -346,7 +405,10 @@ async function chatLoop(session, startModel) {
     wake?.();
   });
   const showPrompt = () => {
-    if (!closed) rl.prompt();
+    if (closed) return;
+    setPrompt();
+    console.log(rule(current));
+    rl.prompt();
   };
   showPrompt();
 
@@ -388,7 +450,7 @@ function makeConfirm() {
     if (always) return true;
     if (!process.stdin.isTTY) return false;
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    const ans = await new Promise((res) => rl.question(`${color.yellow('?')} Autoriser ${color.bold(tool)} ${color.dim(String(summary).slice(0, 100))} ? [o/N/t] `, res));
+    const ans = await new Promise((res) => rl.question(`  ${color.warn('?')} Autoriser ${color.bold(color.text(tool))} ${color.muted(String(summary).slice(0, 100))} ${color.muted('[o]ui / [N]on / [t]out')} `, res));
     rl.close();
     if (/^t/i.test(ans.trim())) always = true;
     return /^(o|y|t)/i.test(ans.trim());
@@ -411,14 +473,20 @@ async function cmdRun(args) {
   const session = createSession({ title: 'run ' + task, model: r.id });
   Object.assign(session.meta, { kind: 'run', workdir: cwd, mode });
   session.meta.messages.push(first);
-  console.error(color.dim(`${r.id} · dossier ${cwd} · ${r.provider.agent ? 'agent ' + r.provider.label : 'agent hub-cli'} · ${mode === 'readonly' ? 'lecture seule' : mode === 'full' ? 'accès complet' : 'écriture autorisée'}\n`));
+  const modeLabel = mode === 'readonly' ? 'lecture seule' : mode === 'full' ? 'accès complet' : 'écriture autorisée';
+  console.error(`${chip(mode === 'full' ? 'warn' : mode === 'readonly' ? 'ok' : 'accent', modeLabel)} ${color.bold(color.text(r.id))} ${color.muted('· ' + (r.provider.agent ? r.provider.label : 'agent hub-cli') + ' · ' + cwd)}\n`);
 
   const t0 = Date.now();
   let text;
   try {
     if (r.provider.agent) {
-      text = await r.provider.agent(r.model, expanded, { cwd, mode, onOutput: (d) => process.stderr.write(color.dim(d)) });
-      console.log(text);
+      const sp = startSpinner('Travail en cours');
+      try {
+        text = await r.provider.agent(r.model, expanded, { cwd, mode, onOutput: () => {} });
+      } finally {
+        sp.stop();
+      }
+      console.log(renderMarkdown(text, { bullet: true }));
     } else {
       const out = await runAgent({
         provider: r.provider,
@@ -435,7 +503,7 @@ async function cmdRun(args) {
     if (text) session.meta.messages.push({ role: 'assistant', content: text, model: r.id });
     saveSession(session);
   }
-  console.error(color.dim(`\n${r.id} · ${fmtMs(Date.now() - t0)} · session ${path.basename(session.dir)}`));
+  console.error(color.muted(`\n  ${r.id} · ${fmtMs(Date.now() - t0)} · session ${path.basename(session.dir)}`));
 }
 
 function cmdHistory(args) {
@@ -467,6 +535,60 @@ function cmdSessions() {
   const all = listSessions().slice(0, 30);
   if (!all.length) return console.log(color.dim('  Aucune session pour l\'instant.'));
   for (const s of all) console.log(`  ${pad(s.name, 48)} ${color.dim(`${s.meta.messages.length} msg · ${s.meta.model || '?'}`)}`);
+}
+
+// Un faux échange pour juger les couleurs d'un coup d'œil
+function themePreview() {
+  const g = glyph();
+  console.log(banner({ version: VERSION, model: 'codex/default', cwd: process.cwd(), hint: 'aperçu du thème « ' + theme.name + ' »' }));
+  console.log();
+  console.log(rule('codex/default'));
+  console.log(`${color.accent(g.prompt)} ${color.text('explique-moi ce dossier')}`);
+  console.log(renderMarkdown('## Résumé\nVoici ce que j\'ai trouvé :\n- le fichier **cli.js** est le point d\'entrée\n- la config est dans `mcp.json`\n\n```js\nconsole.log("bonjour");\n```\n> une citation discrète', { bullet: true }));
+  console.log(`${color.accent(g.dot)} ${color.bold('read_file')} ${color.muted('src/cli.js')}`);
+  console.log(`  ${color.muted(g.branch + ' 120 lignes lues')}`);
+  console.log(`${OK} réussi   ${WARN} attention   ${KO} erreur   ${color.muted('discret')}   ${chip('accent', 'badge')}`);
+  console.log(color.muted(`  codex/default · 2.1 s\n`));
+}
+
+function cmdTheme(args) {
+  const sub = args._[0];
+  if (!sub || sub === 'list') {
+    const w = Math.max(...Object.keys(THEMES).map((n) => n.length)) + 2;
+    for (const [name, colors] of Object.entries(THEMES)) {
+      const on = name === theme.name;
+      console.log(`  ${on ? color.accent(glyph().dot) : ' '} ${pad(on ? color.bold(name) : name, w)} ${swatch(colors)}  ${gradient('hub-cli', colors.accent, colors.accent2)}`);
+    }
+    const ov = Object.entries(theme.overrides);
+    if (ov.length) console.log(color.muted(`\n  personnalisé : ${ov.map(([k, v]) => `${k} ${v}`).join(' · ')}`));
+    console.log(color.muted('\n  hub-cli theme use <nom>            changer de thème'));
+    console.log(color.muted('  hub-cli theme set <rôle> <couleur>  ex. theme set accent #ff6600  ou  theme set accent orange'));
+    console.log(color.muted(`  rôles : ${Object.keys(ROLES).join(', ')}`));
+    console.log(color.muted('  hub-cli theme preview · theme reset · theme ascii on|off'));
+    return;
+  }
+  if (sub === 'use') {
+    if (!args._[1]) throw new Error('Quel thème ? ' + Object.keys(THEMES).join(', '));
+    setTheme(args._[1]);
+    console.log(`${OK} thème « ${args._[1]} » enregistré`);
+    return themePreview();
+  }
+  if (sub === 'set') {
+    if (!args._[1] || !args._[2]) throw new Error('hub-cli theme set <rôle> <couleur>   rôles : ' + Object.keys(ROLES).join(', '));
+    setColor(args._[1], args._[2]);
+    console.log(`${OK} ${args._[1]} = ${parseColor(args._[2])}`);
+    return themePreview();
+  }
+  if (sub === 'preview') return themePreview();
+  if (sub === 'reset') {
+    resetTheme();
+    return console.log(`${OK} thème par défaut rétabli (${theme.name})`);
+  }
+  if (sub === 'ascii') {
+    setAscii(args._[1] !== 'off');
+    return console.log(`${OK} bordures ${theme.ascii ? 'en ASCII simple (+ - |)' : 'arrondies'}`);
+  }
+  throw new Error('Sous-commandes theme : list, use <nom>, set <rôle> <couleur>, preview, reset, ascii on|off');
 }
 
 function cmdSkills(args) {
@@ -514,9 +636,9 @@ export async function main(argv) {
   try {
     switch (cmd) {
       case undefined:
-        console.log(`${color.bold('hub-cli')} ${color.dim('v' + VERSION)}  ${color.dim('modèle par défaut : ' + (await defaultModel()))}\n`);
+        console.log(banner({ version: VERSION, model: await defaultModel(), cwd: process.cwd(), hint: 'hub-cli chat pour discuter · hub-cli help pour tout voir' }));
+        console.log();
         await cmdAccounts();
-        console.log(color.dim('\n  hub-cli help pour toutes les commandes'));
         break;
       case 'accounts':
       case 'status':
@@ -548,6 +670,10 @@ export async function main(argv) {
         break;
       case 'skills':
         cmdSkills(args);
+        break;
+      case 'theme':
+      case 'couleurs':
+        cmdTheme(args);
         break;
       case 'run':
       case 'agent':

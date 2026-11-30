@@ -2,6 +2,8 @@ import { makeTools } from './tools.js';
 import { makeMcpTools } from './mcp-tools.js';
 import { McpManager } from '../mcp/manager.js';
 import { color, stripAnsi } from '../util.js';
+import { glyph } from '../ui/layout.js';
+import { renderMarkdown } from '../ui/markdown.js';
 
 const size = (msgs) => msgs.reduce((n, m) => n + (m.content?.length || 0) + JSON.stringify(m.toolCalls || '').length, 0);
 
@@ -53,7 +55,7 @@ export async function runAgent({ provider, model, task, cwd, permission = 'ask',
     if (size(msgs) > 120000) msgs = await compact(provider, model, msgs, log);
     const reply = await provider.chat(model, msgs, { tools, system: AGENT_SYSTEM(cwd) });
     msgs.push({ role: 'assistant', content: reply.text, toolCalls: reply.toolCalls });
-    if (reply.text) log(reply.text);
+    if (reply.text) log(renderMarkdown(reply.text, { bullet: true }));
     if (!reply.toolCalls.length) {
       finalText = reply.text;
       break;
@@ -63,7 +65,8 @@ export async function runAgent({ provider, model, task, cwd, permission = 'ask',
       let result;
       if (!tool) result = `Erreur : l'outil « ${call.name} » n'existe pas. Outils : ${[...byName.keys()].join(', ')}`;
       else {
-        const line = `${color.cyan('›')} ${call.name} ${color.dim(stripAnsi(tool.summary(call.args)).slice(0, 110))}`;
+        const g = glyph();
+        log(`${color.accent(g.dot)} ${color.bold(color.text(call.name))} ${color.muted(stripAnsi(tool.summary(call.args)).slice(0, 110))}`);
         let allowed = true;
         if (tool.risk === 'write' || tool.risk === 'exec') {
           if (permission === 'readonly') {
@@ -74,13 +77,17 @@ export async function runAgent({ provider, model, task, cwd, permission = 'ask',
             if (!allowed) result = 'Refusé par Ferreol. Propose une autre approche ou demande-lui.';
           }
         }
-        log(line + (allowed ? '' : color.red('  refusé')));
-        if (allowed) {
+        if (!allowed) log(`  ${color.err(g.branch + ' refusé')}`);
+        else {
+          let failed = false;
           try {
             result = await tool.run(call.args);
           } catch (e) {
             result = `Erreur : ${e.message}`;
+            failed = true;
           }
+          const first = stripAnsi(String(result)).split('\n').find((l) => l.trim()) || '(vide)';
+          log(`  ${(failed ? color.err : color.muted)(`${g.branch} ${first.slice(0, 100)}`)}`);
         }
       }
       msgs.push({ role: 'tool', id: call.id, name: call.name, content: String(result) });

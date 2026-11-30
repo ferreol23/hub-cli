@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
+import { color } from './ui/theme.js';
 
 export const IS_WIN = process.platform === 'win32';
 export const DATA_DIR = path.join(
@@ -15,20 +16,11 @@ export function ensureDir(dir) {
   return dir;
 }
 
-const useColor = process.stdout.isTTY && !process.env.NO_COLOR;
-const c = (code) => (s) => (useColor ? `\x1b[${code}m${s}\x1b[0m` : String(s));
-export const color = {
-  bold: c('1'),
-  dim: c('2'),
-  red: c('31'),
-  green: c('32'),
-  yellow: c('33'),
-  cyan: c('36'),
-};
-
-export const OK = color.green('✓');
-export const KO = color.red('✗');
-export const WARN = color.yellow('!');
+// Les couleurs viennent du thème (hub-cli theme) ; OK, KO et WARN se recalculent à chaque affichage
+export { color };
+export const OK = { toString: () => color.ok('✓') };
+export const KO = { toString: () => color.err('✗') };
+export const WARN = { toString: () => color.warn('!') };
 
 // eslint-disable-next-line no-control-regex
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07/g;
