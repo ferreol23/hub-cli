@@ -1,6 +1,6 @@
 {
   "name": "hub-cli",
-  "version": "0.1.0",
+  "version": "0.4.1",
   "description": "Un seul point d'entrée pour tous mes modèles et comptes",
   "type": "module",
   "bin": {

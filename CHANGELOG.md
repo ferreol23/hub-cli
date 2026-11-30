@@ -2,6 +2,13 @@
 
 Une entrée par version. Les dates sont celles de la création (tout a commencé le 30/11/2026).
 
+## 0.4.1 : dépôt dédié et MCP maîtrisés (30/11/2026)
+- Dépôt dédié `ferreol23/hub-cli` (privé), avec l'historique des 3 premiers commits ; le Brain ne garde qu'un index.
+- `hub mcp sync` : refuse sans option, `--project <dossier> [serveur…]` écrit la config d'un projet, `--global` possible mais déconseillé. Écrit le JSON directement (plus d'appel à `opencode mcp add/list`).
+- Nouveau : `hub mcp unsync` (retire avec sauvegarde) et `hub mcp cleanup` (ferme tout ce qu'OpenCode a lancé, puis recharge une fois ; `--dry`, `--no-reload`).
+- Correction : le client MCP ferme maintenant tout l'arbre de processus sous Windows (le Python de graphify restait en mémoire).
+- Cause de l'incident (198 processus, 6,9 Go) expliquée dans `docs/CHOICES.md`.
+
 ## 0.4.0 : l'interface (30/11/2026)
 - Bannière avec logo en dégradé, ligne de séparation avec le nom du modèle, invite `❯`, animation d'attente.
 - Réponses rendues en Markdown (titres, puces, gras, code encadré, citations).

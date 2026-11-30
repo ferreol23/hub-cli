@@ -20,7 +20,7 @@ import { MdStream, renderMarkdown } from './ui/markdown.js';
 import { startSpinner } from './ui/spinner.js';
 import { banner } from './ui/banner.js';
 
-const VERSION = '0.4.0';
+const VERSION = '0.4.1';
 
 let skillCache;
 function skillIndex() {
@@ -56,6 +56,9 @@ function parseArgs(argv) {
     else if (a === '--env') (out.flags.envs ||= []).push(argv[++i]);
     else if (a === '-m' || a === '--model') out.flags.model = argv[++i];
     else if (a === '--all') out.flags.all = true;
+    else if (a === '--no-reload') out.flags['no-reload'] = true;
+    else if (a === '--global') out.flags.global = true;
+    else if (a === '--project') out.flags.project = argv[++i];
     else if (a === '--brain') out.flags.brain = true;
     else if (a === '--dry') out.flags.dry = true;
     else if (a === '--yolo') out.flags.yolo = true;

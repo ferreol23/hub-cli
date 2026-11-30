@@ -40,3 +40,12 @@
 - `mcp sync` ne copie pas vers OpenCode les serveurs qui ont un en-tête d'accès (treg, motion-ia-studio) sans `--all`.
 - `desktop-commander` (échec npm) et `node_repl` (interne à l'appli Codex) désactivés.
 - Les connecteurs du compte claude.ai (Gmail, Notion, Drive, Cloudflare…) ne sont pas sur le PC : impossibles à reprendre dans hub-cli.
+
+## 2026-11-30 : les serveurs MCP ne vont plus dans la config globale d'OpenCode
+- **Incident** : après avoir synchronisé 7 serveurs MCP dans `~\.config\opencode\opencode.json`, le PC s'est retrouvé avec 198 processus MCP et 6,9 Go de RAM utilisés sur 16 Go (il restait 1,9 Go libre).
+- **Cause** : le service d'OpenCode lance **tous** les serveurs MCP de sa config pour **chaque session ouverte** (chaque dossier où j'ai lancé `opencode run`) et ne les ferme jamais : 12 sessions = 12 exemplaires de chaque serveur. Un rechargement (`opencode reload`) en relance un jeu de plus. Mon hypothèse de départ (« ce sont les sondes de `opencode mcp list` ») n'expliquait qu'une partie.
+- **Fausse piste corrigée** : j'ai d'abord fermé « tous les exemplaires sauf le plus récent » : c'était faux (le plus récent n'est pas celui qui est connecté) et ça a coupé les connexions. Seule méthode sûre : tout fermer, puis un seul rechargement.
+- **Décision** : `hub mcp sync` refuse sans option. `--project <dossier>` écrit dans `<dossier>\.opencode\opencode.json` (seuls les serveurs utiles à ce projet, un seul fichier écrit = un seul rechargement). `--global` reste possible mais déconseillé. `hub mcp unsync` retire (avec sauvegarde). `hub mcp cleanup` ferme tout ce qu'OpenCode a lancé puis recharge une fois.
+- **Résultat** : retirer les serveurs de la config globale a suffi à ce qu'OpenCode ferme tout lui-même (198 processus → 1).
+- hub-cli garde tous les serveurs dans son propre `mcp.json` : son agent natif en lance un exemplaire par tâche et le ferme (arbre de processus entier fermé avec `taskkill /T`).
+- **Refusé** : `opencode mcp add` / `mcp list` pour synchroniser (chacun lance en plus un jeu de serveurs de test). On écrit le JSON directement.

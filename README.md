@@ -22,7 +22,7 @@ hub               # état des comptes
 | **Agents** | `hub run "tâche" --dir <dossier>` : lit, écrit, lance des commandes, cherche le web. `--readonly` (testé), `--yolo`. |
 | **Comparer** | `hub ask "question" -m codex/default,oc/opencode/big-pickle` |
 | **Skills** | `hub skills` : tous tes skills (Claude, Codex, plugins), `@id` pour en charger un, `skills sync` vers OpenCode. |
-| **MCP** | `hub mcp` : Blender, After Effects, Obsidian, graphify, Roblox, Playwright… `mcp sync` vers OpenCode. |
+| **MCP** | `hub mcp` : Blender, After Effects, Obsidian, graphify, Roblox, Playwright… `mcp sync --project <dossier>` les donne à OpenCode pour un projet (pas en global : OpenCode les relance à chaque session, voir `docs/CHOICES.md`). `mcp cleanup` si la mémoire se remplit. |
 | **Économie de tokens** | outils MCP chargés à la demande, « code mode » (`execute`), anciens résultats raccourcis, résumé automatique, cache de prompt. |
 | **Couleurs** | 8 thèmes + tes couleurs : `hub theme`, `hub theme set accent orange`, `/theme` en direct. |
 

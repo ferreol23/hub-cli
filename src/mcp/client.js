@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { IS_WIN, which, stripAnsi } from '../util.js';
 
 const PROTOCOL = '2025-06-18';
@@ -117,7 +117,9 @@ export class StdioClient extends Rpc {
   }
   close() {
     try {
-      this.child?.kill();
+      // Sous Windows, kill() ne ferme que le lanceur : taskkill /T ferme aussi ses enfants (sinon ils restent en mémoire)
+      if (IS_WIN && this.child?.pid) spawnSync('taskkill', ['/PID', String(this.child.pid), '/T', '/F'], { windowsHide: true });
+      else this.child?.kill();
     } catch {
       /* déjà arrêté */
     }

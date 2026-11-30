@@ -2,6 +2,15 @@ import fs from 'node:fs';
 import { color, OK, KO, WARN, pad, fmtMs, run, stripAnsi } from '../util.js';
 import { loadMcp, saveMcp, MCP_FILE, maskHeaders, discoverExternal } from './config.js';
 import { McpManager } from './manager.js';
+import { planCleanup, runCleanup, reloadOpenCode } from './cleanup.js';
+import os from 'node:os';
+import path from 'node:path';
+
+// Config d'OpenCode : celle d'un projet (--project <dossier>) ou la globale
+function ocConfigFile(args) {
+  if (args.flags.project) return path.join(path.resolve(args.flags.project), '.opencode', 'opencode.json');
+  return path.join(os.homedir(), '.config', 'opencode', 'opencode.json');
+}
 
 const describe = (s) => (s.url ? `${s.url}${s.headers ? '  [' + maskHeaders(s.headers) + ']' : ''}` : `${s.command} ${(s.args || []).join(' ')}`.trim());
 
@@ -108,30 +117,89 @@ export async function cmdMcp(args, opencodeBin) {
     return;
   }
 
+  if (sub === 'cleanup') {
+    // Ferme TOUS les serveurs MCP lancés par OpenCode, puis un seul rechargement en relance un de chaque
+    const plan = planCleanup(Object.fromEntries(Object.entries(cfg.servers).filter(([, s]) => !s.url)));
+    if (!plan.length) return console.log(`  ${OK} aucun serveur MCP d'OpenCode en cours : rien à nettoyer`);
+    let total = 0;
+    let extra = 0;
+    for (const p of plan) {
+      total += p.bytes;
+      extra += Math.max(0, p.instances - 1);
+      console.log(`  ${pad(color.bold(p.name), 18)} ${p.instances} exemplaire(s) ${color.muted(`(${p.processes} processus, ${Math.round(p.bytes / 1048576)} Mo)`)}`);
+    }
+    if (args.flags.dry) return console.log(color.muted(`\n  simulation : ${Math.round(total / 1048576)} Mo concernés, dont ${extra} exemplaire(s) en trop. Sans --dry : tout est fermé, puis OpenCode recharge et relance UN exemplaire de chaque.`));
+    const killed = runCleanup(plan);
+    console.log(`\n  ${OK} ${killed} exemplaire(s) fermé(s), environ ${Math.round(total / 1048576)} Mo libérés`);
+    if (args.flags['no-reload']) return console.log(color.muted('  OpenCode n\'a pas été rechargé : lance « opencode reload » pour reconnecter les serveurs.'));
+    console.log(reloadOpenCode(opencodeBin) ? `  ${OK} OpenCode rechargé : un seul exemplaire de chaque serveur est relancé` : `  ${WARN} rechargement impossible : lance « opencode reload » toi-même`);
+    return;
+  }
+
+  if (sub === 'unsync') {
+    // Retire de la config d'OpenCode les serveurs que hub-cli connaît (sauvegarde d'abord)
+    const file = ocConfigFile(args);
+    if (!fs.existsSync(file)) return console.log(color.muted(`  ${file} n'existe pas : rien à retirer`));
+    const oc = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const have = oc.mcp?.servers || {};
+    const names = Object.keys(have).filter((n) => n in cfg.servers);
+    if (!names.length) return console.log(color.muted('  aucun serveur de hub-cli dans cette config'));
+    fs.copyFileSync(file, file + '.avant-unsync.bak');
+    for (const n of names) delete have[n];
+    if (!Object.keys(have).length) delete oc.mcp.servers;
+    if (oc.mcp && !Object.keys(oc.mcp).length) delete oc.mcp;
+    fs.writeFileSync(file, JSON.stringify(oc, null, 2) + '\n', 'utf8');
+    console.log(`  ${OK} ${names.length} serveur(s) retiré(s) de ${file}  ${color.muted('(sauvegarde : .avant-unsync.bak)')}`);
+    console.log(color.muted('  Ensuite : hub-cli mcp cleanup  pour fermer ce qui tourne encore.'));
+    return;
+  }
+
   if (sub === 'sync') {
-    // Pousse la config vers OpenCode avec sa propre commande (il garde sa config intacte)
-    const have = stripAnsi((await run(opencodeBin, ['mcp', 'list'], { timeoutMs: 60000 })).stdout);
-    for (const [name, s] of Object.entries(cfg.servers)) {
-      if (s.disabled) continue;
-      if (new RegExp(`(^|\\s)${name}(\\s|$)`, 'm').test(have)) {
-        console.log(`  ${color.dim('= ' + name + ' (déjà dans OpenCode)')}`);
-        continue;
+    // Pourquoi « --project » : OpenCode lance TOUS les serveurs MCP de sa config globale pour CHAQUE session ouverte
+    // et ne les ferme pas (12 sessions = 12 exemplaires de chaque, plusieurs Go). Une config par projet évite ça.
+    // On écrit directement le fichier (« opencode mcp add/list » lancent en plus des serveurs de test).
+    const file = ocConfigFile(args);
+    if (!args.flags.project && !args.flags.global) {
+      throw new Error(
+        "OpenCode lance ces serveurs pour chaque session et ne les ferme pas : en config globale ça remplit la mémoire.\n  Recommandé : hub-cli mcp sync --project <dossier> [serveur ...]\n  Si tu veux vraiment le global : hub-cli mcp sync --global",
+      );
+    }
+    const only = args._.slice(1);
+    let oc = {};
+    if (fs.existsSync(file)) {
+      try {
+        oc = JSON.parse(fs.readFileSync(file, 'utf8'));
+      } catch {
+        throw new Error(`${file} est illisible : je n'y touche pas`);
       }
+    }
+    oc.mcp ||= {};
+    oc.mcp.servers ||= {};
+    let changed = 0;
+    for (const [name, s] of Object.entries(cfg.servers)) {
+      if (s.disabled || (only.length && !only.includes(name))) continue;
       if (s.headers && !args.flags.all) {
         console.log(`  ${WARN} ${name} : contient un en-tête d'accès, non copié (ajoute --all pour l'envoyer à OpenCode)`);
         continue;
       }
-      const a = ['mcp', 'add', '--global'];
-      if (s.url) a.push('--url', s.url);
-      for (const [k, v] of Object.entries(s.headers || {})) a.push('--header', `${k}=${v}`);
-      for (const [k, v] of Object.entries(s.env || {})) a.push('--env', `${k}=${v}`);
-      a.push(name);
-      if (s.command) a.push('--', s.command, ...(s.args || []));
-      const r = await run(opencodeBin, a, { timeoutMs: 60000 });
-      console.log(r.code === 0 ? `  ${OK} ${name} → OpenCode` : `  ${KO} ${name} : ${stripAnsi(r.stderr || r.stdout).trim().split('\n')[0]}`);
+      const entry = s.url
+        ? { type: 'remote', url: s.url, ...(s.headers ? { headers: s.headers } : {}) }
+        : { type: 'local', command: [s.command, ...(s.args || [])], ...(s.env && Object.keys(s.env).length ? { environment: s.env } : {}) };
+      if (JSON.stringify(oc.mcp.servers[name]) === JSON.stringify(entry)) {
+        console.log(`  ${color.muted('= ' + name + ' (déjà dans OpenCode)')}`);
+        continue;
+      }
+      oc.mcp.servers[name] = entry;
+      changed++;
+      console.log(`  ${OK} ${name} → OpenCode`);
+    }
+    if (changed) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(oc, null, 2) + '\n', 'utf8');
+      console.log(color.muted(`\n  ${changed} serveur(s) écrit(s) en une fois : OpenCode recharge tout seul. S'il reste des doublons : hub-cli mcp cleanup`));
     }
     return;
   }
 
-  throw new Error('Sous-commandes mcp : list, tools [serveur], call, add, remove, enable, disable, import, sync');
+  throw new Error('Sous-commandes mcp : list, tools [serveur], call, add, remove, enable, disable, import, sync, cleanup');
 }
