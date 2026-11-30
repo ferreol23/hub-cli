@@ -8,7 +8,7 @@ updated: 2026-11-30
 Sa propre CLI (commandes `hub-cli` et `hub`, version 0.3.0) : un seul point d'entrée pour tous ses modèles, comptes, MCP et skills. Sert à comparer les modèles, les piloter, et à les faire travailler comme des agents sur le PC.
 
 ## Key info
-- Code : `C:\brain\projects\hub-cli\code\` (JavaScript, Node 24, zéro dépendance). Installé avec `npm link` : `hub` marche dans tout PowerShell.
+- Dépôt : `ferreol23/hub-cli` (privé), dossier de travail `C:\Users\jeffr\dev\hub-cli` (JavaScript, Node 24, zéro dépendance). Installé avec `npm link` : `hub` marche dans tout PowerShell. Le Brain n'a qu'un index (`C:\brain\projects\hub-cli\ABOUT.md`).
 - **Comptes sans clé API** : hub-cli lance les CLI officielles déjà connectées (`codex`, `claude`, `opencode`). Il ne lit ni ne copie jamais leurs jetons (voir CHOICES).
 - **Clés API en option** (Anthropic, OpenAI, Google, xAI, OpenRouter, Brave, Tavily) : `hub-cli login <nom>`, rangées dans `%APPDATA%\hub-cli\secrets.json`, jamais dans le Brain.
 - **Agents** : `hub-cli run "tâche" -m <modèle> --dir <dossier>`. Codex, Claude et OpenCode font le travail avec leurs vrais outils. Pour les modèles en clé API, hub-cli a sa propre boucle d'agent (lire, écrire, éditer, chercher, shell, web). `--readonly` = lecture seule (testé avec OpenCode et Codex), `--yolo` = tout autorisé. Sans option : écriture avec demande de confirmation.
