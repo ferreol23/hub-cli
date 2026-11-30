@@ -297,5 +297,43 @@ export function makeTools(cwd) {
         return items.join('\n\n') || 'aucun résultat (DuckDuckGo n\'a rien renvoyé)';
       },
     },
+    {
+      name: 'skill_search',
+      risk: 'read',
+      description: 'Cherche dans la bibliothèque de skills de Ferreol (environ 9 600 skills classés par groupe : SEO, design, vidéo, code…). Renvoie l\'id, le groupe et la description. À utiliser avant d\'installer.',
+      parameters: { type: 'object', properties: { query: { type: 'string' }, group: { type: 'string', description: 'seo, marketing, design, video, code, devops, data, security, docs, writing, business, science, mobile-games, agents' } }, required: ['query'] },
+      summary: (a) => a.query,
+      async run(a) {
+        const { searchCatalog, hasCatalog } = await import('../library/api.js');
+        if (!hasCatalog()) return 'Le catalogue est vide : Ferreol doit lancer « hub-cli skills catalog sync » une fois.';
+        const hits = searchCatalog(a.query, { group: a.group, limit: 15 });
+        return hits.map((e) => `${e.id} [${e.group}] ${e.description.slice(0, 140)}`).join('\n') || 'aucun skill trouvé';
+      },
+    },
+    {
+      name: 'skill_install',
+      risk: 'exec',
+      description: 'Télécharge et installe un skill. source = id du catalogue (voir skill_search), dossier local, .zip, lien (archive ou SKILL.md) ou owner/repo[/chemin][@ref] GitHub. Un contrôle de sécurité est fait avant : un skill à risque moyen ou élevé est refusé et tu dois en parler à Ferreol. Une fois installé il a son slash /id.',
+      parameters: { type: 'object', properties: { source: { type: 'string' }, skill: { type: 'string', description: 'nom du skill si la source en contient plusieurs' } }, required: ['source'] },
+      summary: (a) => a.source + (a.skill ? ` (${a.skill})` : ''),
+      async run(a) {
+        const { installAny } = await import('../library/api.js');
+        const refused = [];
+        const results = await installAny(a.source, {
+          skills: a.skill ? [a.skill] : undefined,
+          all: !a.skill,
+          targets: ['claude'],
+          slashOnly: true,
+          policy: {
+            accept: async (scan, id) => {
+              refused.push(`${id} : risque ${scan.level} — ${scan.findings.filter((f) => f.level !== 'low').slice(0, 3).map((f) => f.why).join('; ')}`);
+              return false;
+            },
+          },
+        });
+        const lines = results.map((r) => (r.installed ? `installé : ${r.id} (/${r.id})` : `non installé : ${r.id} — ${r.reason}`));
+        return [...lines, ...(refused.length ? ['Refusés par le contrôle de sécurité, demande l\'avis de Ferreol :', ...refused] : [])].join('\n');
+      },
+    },
   ];
 }

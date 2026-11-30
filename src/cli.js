@@ -19,8 +19,9 @@ import { rule, box, glyph, cols } from './ui/layout.js';
 import { MdStream, renderMarkdown } from './ui/markdown.js';
 import { startSpinner } from './ui/spinner.js';
 import { banner } from './ui/banner.js';
+import { catalogCommand, libraryCommand } from './library/cmd.js';
 
-const VERSION = '0.4.1';
+const VERSION = '0.5.0';
 
 let skillCache;
 function skillIndex() {
@@ -58,6 +59,14 @@ function parseArgs(argv) {
     else if (a === '--all') out.flags.all = true;
     else if (a === '--no-reload') out.flags['no-reload'] = true;
     else if (a === '--global') out.flags.global = true;
+    else if (a === '--for') out.flags.for = argv[++i];
+    else if (a === '--auto') out.flags.auto = true;
+    else if (a === '--yes' || a === '-y') out.flags.yes = true;
+    else if (a === '--force') out.flags.force = true;
+    else if (a === '--force-risky') out.flags['force-risky'] = true;
+    else if (a === '--skill') (out.flags.skills ||= []).push(argv[++i]);
+    else if (a === '--description') out.flags.description = argv[++i];
+    else if (a === '--group') out.flags.group = argv[++i];
     else if (a === '--project') out.flags.project = argv[++i];
     else if (a === '--brain') out.flags.brain = true;
     else if (a === '--dry') out.flags.dry = true;
@@ -86,7 +95,10 @@ ${L('hub-cli chat [-m modèle]', 'conversation (un dossier par session)')}
 ${L('hub-cli resume [nom]', 'reprendre une session')}
 ${L('hub-cli sessions', 'liste des sessions')}
 ${L('hub-cli use <modèle>', 'modèle par défaut')}
-${L('hub-cli skills [filtre|show <id>|sync]', 'tes skills ; @id dans un message le charge')}
+${L('hub-cli skills [filtre|show <id>|sync]', 'tes skills ; /nom dans le chat (ou @nom) les charge')}
+${L('hub-cli skills browse', 'bibliothèque de 9 600+ skills, par groupe (ou /add skills)')}
+${L('hub-cli skills search|add|info|remove|new', 'chercher, installer (id, dossier, zip, lien, owner/repo)…')}
+${L('hub-cli skills catalog [sync|sources]', 'mettre à jour / voir le catalogue')}
 ${L('hub-cli run "tâche" -m <modèle> --dir <dossier>', 'agent : lit, écrit, lance des commandes, cherche le web')}
 ${L('   (--readonly lecture seule · --yolo tout autorisé)', '')}
 ${L('hub-cli history [mot]', 'historique de toutes les sessions, avec recherche')}
@@ -245,7 +257,7 @@ async function cmdAsk(args) {
   const piped = await readStdin();
   if (piped) prompt = prompt ? `${prompt}\n\n${piped}` : piped;
   if (!prompt) throw new Error('Pose une question : hub-cli ask "ta question" -m codex/default');
-  const specs = (args.flags.model || (await defaultModel())).split(',').map((s) => s.trim()).filter(Boolean);
+  const specs = (args.flags.model || (await defaultModel())).split(/[,\s]+/).filter(Boolean);
   const cwd = args.flags.brain ? createSession({ title: 'ask ' + prompt }).dir : scratchDir();
   const first = userMessage(prompt);
   if (first.skills) console.error(color.dim(`Skills chargés : ${first.skills.join(', ')}`));
@@ -294,6 +306,33 @@ function savePromptLine(line) {
   fs.appendFileSync(PROMPT_HISTORY, t.replace(/\r?\n/g, ' ') + '\n', 'utf8');
 }
 
+let activeRl = null;
+
+// La bibliothèque est une interface plein écran : on la lance dans un processus à part qui reprend le terminal,
+// puis on rend la main au chat (et on relit les skills pour que les nouveaux aient leur slash).
+async function openLibrary() {
+  const rl = activeRl;
+  rl?.pause();
+  await new Promise((resolveP) => {
+    const child = spawn(process.execPath, [process.argv[1], 'skills', 'browse'], { stdio: 'inherit' });
+    child.on('close', resolveP);
+    child.on('error', resolveP);
+  });
+  if (process.stdin.isTTY) process.stdin.setRawMode(true);
+  rl?.resume();
+  skillCache = undefined;
+  console.log(color.muted(`  ${skillIndex().size} skills disponibles : tape / puis Tab pour les voir.`));
+}
+
+// Complétion par Tab des lignes qui commencent par « / » : commandes + tous les skills installés
+const CHAT_COMMANDS = ['/aide', '/add skills', '/model', '/models', '/skills', '/theme', '/clear', '/exit'];
+function chatCompleter(line) {
+  if (!line.startsWith('/')) return [[], line];
+  const all = [...CHAT_COMMANDS, ...[...skillIndex().keys()].map((id) => '/' + id)];
+  const hits = all.filter((c) => c.startsWith(line));
+  return [hits.length ? hits : all.filter((c) => c.includes(line.slice(1))).slice(0, 30), line];
+}
+
 // Un tour de conversation : commande /… ou message à envoyer au modèle
 async function chatTurn(session, text, current) {
   const { meta } = session;
@@ -304,7 +343,9 @@ async function chatTurn(session, text, current) {
         [
           row('/model <nom>', 'changer de modèle (/model codex/default)'),
           row('/models', 'lister les modèles'),
-          row('/skills [mot]', 'chercher un skill (@nom le charge)'),
+          row('/add skills', 'ouvrir la bibliothèque (9 600+ skills par groupe)'),
+          row('/<nom-du-skill> [texte]', 'utiliser un skill installé (Tab complète)'),
+          row('/skills [mot]', 'chercher parmi tes skills installés'),
           row('/theme [nom]', 'changer de thème, ou les lister'),
           row('/theme set <rôle> <couleur>', 'ta couleur, ex. /theme set accent orange'),
           row('/clear', 'effacer l\'écran'),
@@ -315,7 +356,11 @@ async function chatTurn(session, text, current) {
     );
     return {};
   }
-  if (text.startsWith('/theme')) {
+  if (/^\/(add|ajouter)\s+skills?$/i.test(text) || /^\/skills\s+(add|browse|catalog|catalogue)$/i.test(text) || text === '/library') {
+    await openLibrary();
+    return {};
+  }
+  if (/^\/theme(\s|$)/.test(text)) {
     const parts = text.slice(6).trim().split(/\s+/).filter(Boolean);
     try {
       if (!parts.length) cmdTheme({ _: ['list'], flags: {} });
@@ -338,7 +383,7 @@ async function chatTurn(session, text, current) {
     process.stdout.write('\x1b[2J\x1b[3J\x1b[H');
     return {};
   }
-  if (text.startsWith('/skills')) {
+  if (/^\/skills(\s|$)/.test(text)) {
     const f = text.slice(7).trim().toLowerCase();
     const list = [...skillIndex().values()].filter((s) => !f || s.id.includes(f) || s.description.toLowerCase().includes(f));
     console.log(list.slice(0, 40).map((s) => `  @${pad(s.id, 34)} ${color.dim(s.description.slice(0, 70))}`).join('\n') || '  aucun');
@@ -350,7 +395,7 @@ async function chatTurn(session, text, current) {
     console.log(all.slice(0, 40).map((m) => '  ' + m.id).join('\n'));
     return {};
   }
-  if (text.startsWith('/model')) {
+  if (/^\/model(\s|$)/.test(text)) {
     const spec = text.slice(6).trim();
     if (!spec) {
       console.log(`  modèle actuel : ${current}`);
@@ -365,6 +410,16 @@ async function chatTurn(session, text, current) {
       console.log(`  ${KO} ${e.message}`);
       return {};
     }
+  }
+  // /nom-du-skill [texte] : chaque skill installé a son slash
+  const sm = text.match(/^\/([\w.-]+)(?:\s+([\s\S]*))?$/);
+  if (sm) {
+    const id = sm[1].toLowerCase();
+    if (!skillIndex().has(id)) {
+      console.log(`  ${KO} « /${sm[1]} » n'est ni une commande ni un skill installé. /aide pour les commandes, /add skills pour en ajouter.`);
+      return {};
+    }
+    text = `@${id} ${sm[2] || 'Applique ce skill à ma demande.'}`;
   }
   const msg = userMessage(text);
   if (msg.skills) console.log(color.dim(`  skills chargés : ${msg.skills.join(', ')}`));
@@ -391,7 +446,9 @@ async function chatLoop(session, startModel) {
     output: process.stdout,
     terminal: Boolean(process.stdin.isTTY),
     history: loadPromptHistory(),
+    completer: chatCompleter,
   });
+  activeRl = rl;
   // La couleur de l'invite est relue à chaque fois : /theme la change en direct
   const setPrompt = () => rl.setPrompt(color.accent(glyph().prompt) + ' ');
   setPrompt();
@@ -594,8 +651,14 @@ function cmdTheme(args) {
   throw new Error('Sous-commandes theme : list, use <nom>, set <rôle> <couleur>, preview, reset, ascii on|off');
 }
 
-function cmdSkills(args) {
+async function cmdSkills(args) {
   const sub = args._[0];
+  if (sub === 'catalog') return catalogCommand(args);
+  if (['search', 'browse', 'add', 'info', 'remove', 'uninstall', 'installed', 'new'].includes(sub)) {
+    await libraryCommand(args);
+    skillCache = undefined;
+    return;
+  }
   if (sub === 'sync') {
     const r = syncSkills({ dry: Boolean(args.flags.dry) });
     const dry = args.flags.dry ? color.dim(' (simulation, rien écrit)') : '';
@@ -672,7 +735,7 @@ export async function main(argv) {
         await cmdUse(args);
         break;
       case 'skills':
-        cmdSkills(args);
+        await cmdSkills(args);
         break;
       case 'theme':
       case 'couleurs':

@@ -23,11 +23,15 @@
 - [ ] Passer `graphify update` en tâche régulière sur le Brain si utile
 
 ## Prochain chantier (demandé le 30/11/2026) : la grande bibliothèque de skills
-- [ ] Chercher les plus grandes bibliothèques de skills (Claude, Codex, Cursor, autres) : sources, tailles, licences
-- [ ] Catalogue local classé par groupes (SEO, design, vidéo, code, marketing…), mis à jour par `hub skills catalog sync`
-- [ ] `/add skills` (et `hub skills add`) : parcourir par groupe, sélectionner plusieurs skills, installer
-- [ ] Un slash par skill : `/<nom-du-skill>` dans le chat, avec complétion par Tab
-- [ ] Skills perso ou achetés : `hub skills add <dossier|zip|lien|owner/repo>`, `hub skills new`, et un outil pour que l'agent les télécharge lui-même
-- [ ] Contrôle de sécurité avant installation (scripts, appels réseau, commandes dangereuses)
-- [ ] Plus de fonctions façon Claude Code : commandes slash perso, `@fichier`, `!commande`, `/compact`, `/status`, `/cost`, `/init`, sous-agents, mode plan
-- [ ] Attention mémoire : les skills installés sont listés à chaque tour par Claude/OpenCode ; installer par sélection, pas en bloc
+- [x] Chercher les plus grandes bibliothèques de skills : 44 dépôts vérifiés, 9 619 skills uniques
+- [x] Catalogue local classé par groupes, mis à jour par `hub skills catalog sync`
+- [x] `/add skills` et `hub skills browse` : parcourir par groupe, cocher, installer
+- [x] Un slash par skill : `/<nom-du-skill>` dans le chat, avec complétion par Tab
+- [x] Skills perso ou achetés : `hub skills add <dossier|zip|lien|owner/repo>`, `hub skills new`, outils `skill_search` / `skill_install` pour l'agent
+- [x] Contrôle de sécurité avant installation
+- [x] Mode « slash seulement » par défaut pour ne pas gonfler les tokens
+- [ ] Mise à jour des skills installés (`hub skills update`) : comparer le SHA enregistré avec celui du dépôt
+- [ ] Test du navigateur `/add skills` dans un vrai terminal par Ferreol (la logique est testée avec de fausses touches, pas l'affichage réel)
+- [ ] Le navigateur dans le chat : relance un processus (`/add skills`) ; vérifier le retour au chat sous Windows Terminal
+- [ ] Plus de sources : ajouter des dépôts avec `hub skills catalog add-source owner/repo`
+- [ ] Plus de fonctions façon Claude Code : commandes slash perso (`~\.claude\commands`), `@fichier`, `!commande`, `/compact`, `/status`, `/cost`, `/init`, sous-agents, mode plan

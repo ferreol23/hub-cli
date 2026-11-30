@@ -2,6 +2,17 @@
 
 Une entrée par version. Les dates sont celles de la création (tout a commencé le 30/11/2026).
 
+## 0.5.0 : la bibliothèque de skills (30/11/2026)
+- **Catalogue de 9 619 skills uniques** classés en 15 groupes (SEO, marketing, design, vidéo, code, DevOps, données, sécurité, documents, écriture, business, science, mobile & jeux, agents, autres), tirés de **44 dépôts GitHub vérifiés** : officiels (Anthropic, OpenAI, Microsoft, Stripe, Cloudflare, Hugging Face…), curatés et méga-collections. 21 374 fichiers lus, 11 755 doublons fusionnés.
+- `hub skills catalog sync` (clones partiels : seuls les `SKILL.md`, ~3 min), `catalog` (statistiques par groupe), `catalog sources`, `catalog add-source owner/repo`, `catalog reindex`.
+- `hub skills browse` et `/add skills` dans le chat : navigateur plein écran (groupes → liste filtrable → cases à cocher → installation en lot).
+- `hub skills search`, `info`, `add`, `remove`, `installed`, `new`. `add` accepte un id du catalogue, un dossier, un `.zip`/`.tar.gz`, un lien (archive ou `SKILL.md`) ou `owner/repo[/chemin][@ref]` (donc aussi tout ce qu'on trouve sur skills.sh ou SkillsMP). Skills perso ou achetés : même commande.
+- **Un slash par skill** : `/seo-audit …` dans le chat, complétion par Tab. Les skills installés sont en mode « slash seulement » (`disable-model-invocation`) : aucun token consommé tant qu'on ne les appelle pas ; `--auto` pour les laisser au modèle.
+- **Contrôle de sécurité avant installation** : repère téléchargement-exécution, lecture de clés SSH/AWS, jetons envoyés dehors, consignes cachées, binaires, scripts. Risque élevé refusé (`--force-risky` pour passer outre), moyen demande confirmation (`--yes`).
+- L'agent peut chercher et installer lui-même (`skill_search`, `skill_install`) ; le contrôle de sécurité ne peut pas être contourné par l'agent.
+- Installation dans `~\.agents\skills\<id>` (lu par OpenCode) + lien vers Claude, et `--for codex,cursor`. Désinstallation par la corbeille, seulement pour ce que hub-cli a installé.
+- Les listes acceptent virgules ou espaces (PowerShell transforme `a,b` en deux arguments).
+
 ## 0.4.1 : dépôt dédié et MCP maîtrisés (30/11/2026)
 - Dépôt dédié `ferreol23/hub-cli` (privé), avec l'historique des 3 premiers commits ; le Brain ne garde qu'un index.
 - `hub mcp sync` : refuse sans option, `--project <dossier> [serveur…]` écrit la config d'un projet, `--global` possible mais déconseillé. Écrit le JSON directement (plus d'appel à `opencode mcp add/list`).

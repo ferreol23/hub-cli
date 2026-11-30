@@ -41,6 +41,18 @@
 - `desktop-commander` (échec npm) et `node_repl` (interne à l'appli Codex) désactivés.
 - Les connecteurs du compte claude.ai (Gmail, Notion, Drive, Cloudflare…) ne sont pas sur le PC : impossibles à reprendre dans hub-cli.
 
+## 2026-11-30 : la bibliothèque de skills
+- **Format** : `SKILL.md` est un standard ouvert (agentskills.io, repris par 26 à 46 outils dont Claude Code, Codex, Cursor, Gemini CLI, Copilot, OpenCode). Un skill installé une fois sert à tous.
+- **Sources** : 44 dépôts GitHub vérifiés (existence, licence, nombre réel de `SKILL.md`) dans `catalog/sources.json`, ordre = priorité à la fusion (officiels d'abord). Chiffres réels, pas ceux du marketing : les registres annoncent de 425 000 à 4 millions de skills, mais ils comptent des dépôts avec forks et copies. Exemple mesuré : `antigravity-awesome-skills` a 10 154 fichiers `SKILL.md` mais 3 177 skills uniques.
+- **Déduplication par nom** (le meilleur chemin gagne, les copies `plugins/`, `bundles/`, `.claude/`… perdent). Total : 9 619 uniques.
+- **Méthode** : clone Git partiel (`--filter=blob:none` + sparse-checkout `**/SKILL.md`) pour l'index (88 Mo au lieu de 511 pour le plus gros dépôt), puis le dossier complet d'un skill seulement à l'installation.
+- **Classement** : par mots-clés pondérés par leur rareté. Première version : 63 % des skills tombaient dans « agents » (les mots « agent », « skill », « workflow » sont partout). Corrigé : exactitude 21/22 sur des cas connus, « autres » à 9 %.
+- **Refusé** : l'API de skills.sh (exige un jeton de projet Vercel) ; SkillsMP (pas d'API publique documentée). Leurs skills restent installables, car ce sont des dépôts GitHub : `hub-cli skills add owner/repo`.
+- **Mode « slash seulement » par défaut** : Claude Code et OpenCode annoncent la description de TOUS les skills installés à chaque message. Installer des centaines de skills en mode automatique coûterait des milliers de tokens par tour. On ajoute `disable-model-invocation: true` : le skill reste appelable par `/nom`.
+- **Sécurité** : un skill peut contenir des scripts et des consignes cachées. Contrôle avant installation (motifs connus) ; élevé = refusé, moyen = confirmation. Ce n'est pas un antivirus : relire un skill inconnu reste la vraie protection.
+- **Jamais écraser un skill qui n'est pas à hub-cli** (reconnu par `.hub-skill.json`), jamais supprimer autre chose que ce qu'il a installé.
+- **Licences** : hub-cli ne redistribue rien, il télécharge depuis GitHub à la demande. Certaines sources n'ont pas de licence déclarée ou sont en copyleft (GPL-3.0, CC-BY-SA) : la licence est affichée dans `skills info`.
+
 ## 2026-11-30 : les serveurs MCP ne vont plus dans la config globale d'OpenCode
 - **Incident** : après avoir synchronisé 7 serveurs MCP dans `~\.config\opencode\opencode.json`, le PC s'est retrouvé avec 198 processus MCP et 6,9 Go de RAM utilisés sur 16 Go (il restait 1,9 Go libre).
 - **Cause** : le service d'OpenCode lance **tous** les serveurs MCP de sa config pour **chaque session ouverte** (chaque dossier où j'ai lancé `opencode run`) et ne les ferme jamais : 12 sessions = 12 exemplaires de chaque serveur. Un rechargement (`opencode reload`) en relance un jeu de plus. Mon hypothèse de départ (« ce sont les sondes de `opencode mcp list` ») n'expliquait qu'une partie.

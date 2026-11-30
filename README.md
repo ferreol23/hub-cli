@@ -21,7 +21,8 @@ hub               # état des comptes
 | **Chat** | `hub chat` : bannière, Markdown rendu, historique, `/aide`. Un dossier par session. |
 | **Agents** | `hub run "tâche" --dir <dossier>` : lit, écrit, lance des commandes, cherche le web. `--readonly` (testé), `--yolo`. |
 | **Comparer** | `hub ask "question" -m codex/default,oc/opencode/big-pickle` |
-| **Skills** | `hub skills` : tous tes skills (Claude, Codex, plugins), `@id` pour en charger un, `skills sync` vers OpenCode. |
+| **Skills installés** | `hub skills` : tous tes skills (Claude, Codex, plugins). `/<nom>` dans le chat (Tab complète) ou `@nom` dans un message. |
+| **Bibliothèque de skills** | **9 619 skills uniques**, 15 groupes, 44 sources GitHub. `hub skills catalog sync` (une fois), puis `/add skills` ou `hub skills browse` : groupes → liste → cases à cocher → installer. `hub skills search seo`, `hub skills add <id\|dossier\|.zip\|lien\|owner/repo>`, `hub skills new`, `hub skills remove`. Contrôle de sécurité avant installation. |
 | **MCP** | `hub mcp` : Blender, After Effects, Obsidian, graphify, Roblox, Playwright… `mcp sync --project <dossier>` les donne à OpenCode pour un projet (pas en global : OpenCode les relance à chaque session, voir `docs/CHOICES.md`). `mcp cleanup` si la mémoire se remplit. |
 | **Économie de tokens** | outils MCP chargés à la demande, « code mode » (`execute`), anciens résultats raccourcis, résumé automatique, cache de prompt. |
 | **Couleurs** | 8 thèmes + tes couleurs : `hub theme`, `hub theme set accent orange`, `/theme` en direct. |
