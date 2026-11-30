@@ -1,0 +1,33 @@
+---
+status: active
+updated: 2026-11-30
+---
+
+# hub-cli
+
+Sa propre CLI (commandes `hub-cli` et `hub`, version 0.3.0) : un seul point d'entrée pour tous ses modèles, comptes, MCP et skills. Sert à comparer les modèles, les piloter, et à les faire travailler comme des agents sur le PC.
+
+## Key info
+- Code : `C:\brain\projects\hub-cli\code\` (JavaScript, Node 24, zéro dépendance). Installé avec `npm link` : `hub` marche dans tout PowerShell.
+- **Comptes sans clé API** : hub-cli lance les CLI officielles déjà connectées (`codex`, `claude`, `opencode`). Il ne lit ni ne copie jamais leurs jetons (voir CHOICES).
+- **Clés API en option** (Anthropic, OpenAI, Google, xAI, OpenRouter, Brave, Tavily) : `hub-cli login <nom>`, rangées dans `%APPDATA%\hub-cli\secrets.json`, jamais dans le Brain.
+- **Agents** : `hub-cli run "tâche" -m <modèle> --dir <dossier>`. Codex, Claude et OpenCode font le travail avec leurs vrais outils. Pour les modèles en clé API, hub-cli a sa propre boucle d'agent (lire, écrire, éditer, chercher, shell, web). `--readonly` = lecture seule (testé avec OpenCode et Codex), `--yolo` = tout autorisé. Sans option : écriture avec demande de confirmation.
+- **Skills** : 207 (113 de Claude + 20 de Codex + 74 des plugins Claude). `hub-cli skills`, `@nom-du-skill` dans un message pour le charger, `hub-cli skills sync` pour qu'OpenCode voie tout.
+- **MCP** : `hub-cli mcp` (liste, tools, call, add, import, sync). Config partagée dans `%APPDATA%\hub-cli\mcp.json`. Serveurs : Blender, After Effects, Obsidian, graphify, Roblox, playwright, context7, treg, motion-ia-studio. Poussés vers OpenCode avec `mcp sync`.
+- **Économie de tokens** : outils MCP chargés à la demande (13 outils envoyés au modèle au lieu de ~140), « code mode » (`execute` : un script enchaîne plusieurs outils, seul le résultat revient), vieux résultats d'outils raccourcis, résumé automatique du contexte au-delà de 120 000 caractères, cache de prompt Anthropic.
+- **Historique** : un dossier par session dans `%APPDATA%\hub-cli\sessions\` (avec `CLAUDE.md` et `AGENTS.md` qui renvoient lire le Brain au 1er message), `hub-cli history [mot]` pour chercher, flèche haut dans le chat.
+- **graphify** (0.9.124) installé avec `uv tool install graphifyy[mcp]` ; skill dans `~\.claude\skills\graphify` et `~\.codex\skills\graphify` ; serveur MCP branché. Commandes : `graphify update <dossier>`, `graphify query "..."`.
+- **Blender 5.3** : add-on `mcp-for-blender` installé et activé, serveur MCP via `uvx --python 3.12 mcp-for-blender`. Il faut ouvrir Blender, panneau N, onglet « MCP for Blender », « Connect ».
+- **After Effects** : serveur MCP `ae-bridge` qui enveloppe le pont existant `premiere-bridge/scripts/ae.mjs`.
+- **Obsidian** : serveur MCP « filesystem » limité au coffre `Documents\Notes-Ferreol` (lire, écrire, chercher les notes).
+
+## Current state
+- Étapes 0 à 3 faites le 30/11/2026. Testé pour de vrai : modèles OpenCode et Codex, agents avec écriture, lecture seule, historique, code mode sur graphify + Obsidian, 9 serveurs MCP connectés.
+- Claude (`claude/*`) ne répond pas : abonnement en défaut de paiement (voir CHOICES).
+- Pas encore testé en vrai : la boucle d'agent native avec une clé API (testée avec un faux serveur de modèle), After Effects ouvert, Blender ouvert avec l'add-on connecté.
+- Recherche web des agents natifs : il faut une clé gratuite Brave (`hub-cli login brave`), DuckDuckGo bloque les robots.
+
+## Where things are
+- [CHOICES.md](CHOICES.md) : les choix et leurs raisons
+- [ROADMAP.md](ROADMAP.md) : les tâches ouvertes
+- [files/installer-le-profil.md](files/installer-le-profil.md) : la ligne à coller dans PowerShell pour la complétion par Tab
