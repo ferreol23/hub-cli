@@ -4,10 +4,10 @@ async function* sse(res) {
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let buf = '';
-  for (;;) {
+  try {
+    for (;;) {
     const { value, done } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
+    buf += done ? dec.decode() + '\n' : dec.decode(value, { stream: true });
     let i;
     while ((i = buf.indexOf('\n')) >= 0) {
       const line = buf.slice(0, i).replace(/\r$/, '');
@@ -17,6 +17,10 @@ async function* sse(res) {
         if (data && data !== '[DONE]') yield data;
       }
     }
+    if (done) break;
+    }
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -98,10 +102,11 @@ function openaiCompat({ id, label, base, keyed = true, filter, listPath = '/mode
       return ids.sort().map((mid) => ({ id: mid, note: '' }));
     },
     tools: true,
-    async chat(model, msgs, { tools = [], system, base: baseOverride, signal } = {}) {
+    async chat(model, msgs, { tools = [], system, base: baseOverride, signal, reasoningEffort } = {}) {
       const key = getKey(id);
       if (keyed && !key) throw new Error(`clé ${id} manquante : hub-cli login ${id}`);
       const body = { model, messages: agentToOpenAI(msgs, system) };
+      if (reasoningEffort) body.reasoning_effort = reasoningEffort;
       if (tools.length) body.tools = tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));
       const res = await fetch((baseOverride || base) + '/chat/completions', {
         method: 'POST',
@@ -110,7 +115,8 @@ function openaiCompat({ id, label, base, keyed = true, filter, listPath = '/mode
         signal,
       });
       await failOn(res);
-      const msg = (await res.json()).choices?.[0]?.message || {};
+      const response = await res.json();
+      const msg = response.choices?.[0]?.message || {};
       const toolCalls = (msg.tool_calls || []).map((t) => {
         let args = {};
         try {
@@ -120,22 +126,26 @@ function openaiCompat({ id, label, base, keyed = true, filter, listPath = '/mode
         }
         return { id: t.id, name: t.function?.name, args };
       });
-      return { text: (msg.content || '').trim(), toolCalls };
+      return { text: (msg.content || '').trim(), toolCalls,
+        usage: response.usage ? { inputTokens: response.usage.prompt_tokens, outputTokens: response.usage.completion_tokens, cost: response.usage.cost } : undefined };
     },
-    async ask(model, messages, { onToken, system, signal } = {}) {
+    async ask(model, messages, { onToken, onUsage, system, signal, reasoningEffort } = {}) {
       const key = getKey(id);
       if (keyed && !key) throw new Error(`clé ${id} manquante : hub-cli login ${id}`);
       const msgs = system ? [{ role: 'system', content: system }, ...toOpenAI(messages)] : toOpenAI(messages);
       const res = await fetch(base + '/chat/completions', {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
-        body: JSON.stringify({ model, messages: msgs, stream: true }),
+        body: JSON.stringify({ model, messages: msgs, stream: true, stream_options: { include_usage: true }, ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}) }),
         signal,
       });
       await failOn(res);
       let text = '';
       for await (const d of sse(res)) {
-        const t = JSON.parse(d).choices?.[0]?.delta?.content;
+        const event = JSON.parse(d);
+        if (event.error) throw new Error(event.error.message || 'Erreur API');
+        if (event.usage) onUsage?.({ inputTokens: event.usage.prompt_tokens, outputTokens: event.usage.completion_tokens, cost: event.usage.cost });
+        const t = event.choices?.[0]?.delta?.content;
         if (t) {
           text += t;
           onToken?.(t);
@@ -213,13 +223,15 @@ export const anthropic = {
       signal,
     });
     await failOn(res);
-    const blocks = (await res.json()).content || [];
+    const response = await res.json();
+    const blocks = response.content || [];
     return {
       text: blocks.filter((b) => b.type === 'text').map((b) => b.text).join('').trim(),
       toolCalls: blocks.filter((b) => b.type === 'tool_use').map((b) => ({ id: b.id, name: b.name, args: b.input || {} })),
+      usage: response.usage ? { inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens, cacheReadTokens: response.usage.cache_read_input_tokens, cacheWriteTokens: response.usage.cache_creation_input_tokens } : undefined,
     };
   },
-  async ask(model, messages, { onToken, system, signal } = {}) {
+  async ask(model, messages, { onToken, onUsage, system, signal } = {}) {
     const key = getKey('anthropic');
     if (!key) throw new Error('clé anthropic manquante : hub-cli login anthropic');
     const body = { model, max_tokens: 4096, stream: true, messages: toOpenAI(messages) };
@@ -232,8 +244,14 @@ export const anthropic = {
     });
     await failOn(res);
     let text = '';
+    let usage = {};
     for await (const d of sse(res)) {
       const ev = JSON.parse(d);
+      const u = ev.message?.usage || ev.usage;
+      if (u) {
+        usage = { ...usage, ...u };
+        onUsage?.({ inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, cacheReadTokens: usage.cache_read_input_tokens, cacheWriteTokens: usage.cache_creation_input_tokens });
+      }
       if (ev.type === 'content_block_delta' && ev.delta?.text) {
         text += ev.delta.text;
         onToken?.(ev.delta.text);
@@ -268,9 +286,9 @@ export const google = {
     await failOn(res);
     return ((await res.json()).models || [])
       .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
-      .map((m) => ({ id: m.name.replace(/^models\//, ''), note: m.displayName || '' }));
+      .map((m) => ({ id: m.name.replace(/^models\//, ''), note: m.displayName || '', contextWindow: m.inputTokenLimit }));
   },
-  async ask(model, messages, { onToken, system, signal } = {}) {
+  async ask(model, messages, { onToken, onUsage, system, signal } = {}) {
     const key = getKey('google');
     if (!key) throw new Error('clé google manquante : hub-cli login google');
     const body = {
@@ -284,7 +302,11 @@ export const google = {
     await failOn(res);
     let text = '';
     for await (const d of sse(res)) {
-      const parts = JSON.parse(d).candidates?.[0]?.content?.parts || [];
+      const event = JSON.parse(d);
+      if (event.error) throw new Error(event.error.message || 'Erreur Gemini');
+      const u = event.usageMetadata;
+      if (u) onUsage?.({ inputTokens: u.promptTokenCount, outputTokens: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0), cacheReadTokens: u.cachedContentTokenCount });
+      const parts = event.candidates?.[0]?.content?.parts || [];
       for (const p of parts) {
         if (p.text) {
           text += p.text;

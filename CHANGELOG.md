@@ -2,6 +2,13 @@
 
 Une entrée par version. Les dates sont celles de la création (tout a commencé le 30/11/2026).
 
+## 0.7.0 : choisir au clavier (01/12/2026)
+- Saisie en bas, session nommée par projet, historique consultable avec Pg↑/Pg↓, F redessiné. `/` filtre les commandes et les skills ; `@` recherche les outils.
+- `/model` ouvre les modèles du fournisseur actuel puis les efforts disponibles. Les autres fournisseurs restent accessibles depuis la liste. La session garde ses choix et les annonces de changement.
+- `/cd`, `/pwd`, `/diff`, `/permissions`, `/rename` et domaines de skills. Le chat des fournisseurs avec appels d’outils peut lire et modifier les fichiers.
+- Contexte estimé distinct des tokens API mesurés. Fenêtre connue pour les modèles décrits par les métadonnées ; aucun prix inventé.
+- `hub-cli serve` expose une API JSON locale authentifiée. Le chat HTTP utilise uniquement les modèles API explicitement autorisés.
+
 ## 0.6.0 : l’espace de travail interactif (30/11/2026)
 - `hub-cli` est la seule commande installée ; l’aide et les exemples utilisent le nom canonique.
 - Interface grise avec barre de saisie, suggestions slash et icône F pixelisée en relief.

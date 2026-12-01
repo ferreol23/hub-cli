@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { SESSIONS_DIR, ensureDir, readJson, writeJson, slug } from './util.js';
 
 const BRAIN = 'C:/brain';
@@ -27,9 +28,12 @@ function stamp(d = new Date()) {
 
 export function createSession({ title = 'session', model } = {}) {
   ensureDir(SESSIONS_DIR);
-  let dir = path.join(SESSIONS_DIR, `${stamp()}-${slug(title)}`);
-  for (let i = 2; fs.existsSync(dir); i++) dir = path.join(SESSIONS_DIR, `${stamp()}-${slug(title)}-${i}`);
-  ensureDir(dir);
+  const base = path.join(SESSIONS_DIR, `${stamp()}-${slug(title)}`);
+  let dir = base;
+  for (let i = 2; ; i++) {
+    try { fs.mkdirSync(dir); break; }
+    catch (err) { if (err.code !== 'EEXIST') throw err; dir = `${base}-${i}`; }
+  }
   fs.writeFileSync(path.join(dir, 'CLAUDE.md'), CLAUDE_MD, 'utf8');
   fs.writeFileSync(path.join(dir, 'AGENTS.md'), AGENTS_MD, 'utf8');
   const meta = { title, model, created: new Date().toISOString(), messages: [] };
@@ -44,12 +48,36 @@ export function loadSession(dir) {
 export function saveSession(session) {
   const { dir, meta } = session;
   meta.updated = new Date().toISOString();
-  writeJson(path.join(dir, 'session.json'), meta);
+  const save = (name, text) => {
+    const dest = path.join(dir, name);
+    const tmp = `${dest}.${randomUUID()}.tmp`;
+    try {
+      fs.writeFileSync(tmp, text, 'utf8');
+      fs.renameSync(tmp, dest);
+    } finally { fs.rmSync(tmp, { force: true }); }
+  };
+  save('session.json', JSON.stringify(meta, null, 2));
   const lines = [`# ${meta.title}`, '', `Modèle : ${meta.model || '?'}  `, `Créée : ${meta.created}`, ''];
   for (const m of meta.messages) {
     lines.push(m.role === 'user' ? '## Moi' : `## ${m.model || 'Assistant'}`, '', m.content, '');
   }
-  fs.writeFileSync(path.join(dir, 'transcript.md'), lines.join('\n'), 'utf8');
+  save('transcript.md', lines.join('\n'));
+}
+
+export function replaySession(meta) {
+  const byIndex = new Map();
+  for (const event of meta.events || []) {
+    const index = Math.min(meta.messages.length, event.after);
+    if (!byIndex.has(index)) byIndex.set(index, []);
+    byIndex.get(index).push(`── ↔ ${event.text}`);
+  }
+  const lines = [];
+  for (let i = 0; i <= meta.messages.length; i++) {
+    lines.push(...(byIndex.get(i) || []));
+    const message = meta.messages[i];
+    if (message) lines.push(`${message.role === 'user' ? '❯' : message.role === 'tool' ? '└' : '●'} ${message.content || ''}`);
+  }
+  return lines.join('\n');
 }
 
 export function sortSessions(sessions) {

@@ -3,6 +3,7 @@ import readline from 'node:readline';
 import { stripVTControlCharacters } from 'node:util';
 import { clip, cols, glyph, rule, vlen, wrap } from './layout.js';
 import { color } from './theme.js';
+import { createViewport } from './viewport.js';
 
 export function toolCall(name, argument) {
   const label = clip(`${name}(${stripVTControlCharacters(String(argument))})`, cols() - 2);
@@ -21,6 +22,7 @@ export function toolResult(result) {
 export const chatPrint = (text) => console.log(wrap(text, cols()).join('\n'));
 
 export function chatPrompt(rl, status, suggestions) {
+  if (rl.terminal && typeof rl._refreshLine === 'function') return createViewport(rl, status, suggestions);
   const output = rl.output;
   let visible = false;
 

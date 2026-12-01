@@ -36,7 +36,7 @@ vérifie ton travail (relis, lance un test) avant de dire que c'est fini. Répon
 Skills : Ferreol a une bibliothèque d'environ 9 600 skills. Si une tâche pourrait être aidée par un skill, utilise skill_search ; si Ferreol te donne un lien, un zip ou un dépôt de skill, installe-le avec skill_install.`;
 
 // permission : 'ask' (écriture et commandes demandent un oui), 'yolo' (tout est autorisé), 'readonly' (lecture et web seulement)
-export async function runAgent({ provider, model, task, cwd, permission = 'ask', confirm, maxSteps = 30, history = [], log = console.log }) {
+export async function runAgent({ provider, model, task, cwd, permission = 'ask', confirm, maxSteps = 30, history = [], log = console.log, signal, onUsage, system = '', reasoningEffort }) {
   if (!provider.chat) throw new Error(`${provider.id} ne gère pas encore les outils : utilise anthropic, openai, xai ou openrouter`);
   const mcp = new McpManager();
   const tools = [...makeTools(cwd), ...makeMcpTools(mcp)];
@@ -52,9 +52,12 @@ export async function runAgent({ provider, model, task, cwd, permission = 'ask',
 
   async function loop() {
   for (let step = 1; step <= maxSteps; step++) {
+    signal?.throwIfAborted();
     msgs = trimOldResults(msgs);
     if (size(msgs) > 120000) msgs = await compact(provider, model, msgs, log);
-    const reply = await provider.chat(model, msgs, { tools, system: AGENT_SYSTEM(cwd) });
+    const available = permission === 'readonly' ? tools.filter((t) => !['write', 'exec'].includes(t.risk)) : tools;
+    const reply = await provider.chat(model, msgs, { tools: available, system: [AGENT_SYSTEM(cwd), system].filter(Boolean).join('\n\n'), signal, reasoningEffort });
+    onUsage?.(reply.usage);
     msgs.push({ role: 'assistant', content: reply.text, toolCalls: reply.toolCalls });
     if (reply.text) log(renderMarkdown(reply.text, { bullet: true }));
     if (!reply.toolCalls.length) {
@@ -62,6 +65,7 @@ export async function runAgent({ provider, model, task, cwd, permission = 'ask',
       break;
     }
     for (const call of reply.toolCalls) {
+      signal?.throwIfAborted();
       const tool = byName.get(call.name);
       let result;
       if (!tool) result = `Erreur : l'outil « ${call.name} » n'existe pas. Outils : ${[...byName.keys()].join(', ')}`;

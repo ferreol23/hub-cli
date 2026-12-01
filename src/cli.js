@@ -1,16 +1,17 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { runAgent } from './agent/loop.js';
 import { makeTools } from './agent/tools.js';
 import { cmdMcp } from './mcp/cmd.js';
 import { opencodeBin } from './providers/cli.js';
-import { DATA_DIR, ensureDir } from './util.js';
+import { DATA_DIR, ensureDir, run } from './util.js';
 import { spawn } from 'node:child_process';
 import { color, OK, KO, WARN, pad, fmtMs, stripAnsi, IS_WIN, which } from './util.js';
 import { PROVIDERS, provider, allModels, resolve, defaultModel, setConfig, getConfig } from './registry.js';
 import { setKey, removeKey, promptSecret, hasKey, secretsFile } from './secrets.js';
-import { createSession, loadSession, saveSession, listSessions, scratchDir } from './session.js';
+import { createSession, loadSession, saveSession, listSessions, scratchDir, replaySession } from './session.js';
 
 import { scanAll, skillBlock, loadSkillBody, findMentions, sync as syncSkills, opencodeConfigPath, MANAGED_DIR } from './skills.js';
 
@@ -29,8 +30,13 @@ import { compactMessages, statusReport, costReport, estimateTokens } from './fea
 import { buildInitPrompt, loadProjectMemory } from './features/init.js';
 import { cycleMode, PLAN_SYSTEM_PROMPT } from './features/plan-mode.js';
 import { listAgents, runSubagent } from './features/subagents.js';
+import { recordUsage, usageLabel } from './features/usage.js';
+import { groupSkills } from './features/skill-groups.js';
+import { choose } from './ui/choice.js';
+import { runToolEntry, toolEntries } from './features/tool-palette.js';
+import { supportedEfforts, effortOptions, contextLabel, changeNotice } from './features/model-options.js';
 
-const VERSION = '0.6.0';
+const VERSION = '0.7.0';
 
 let skillCache;
 function skillIndex() {
@@ -95,6 +101,7 @@ function help() {
 
 ${color.bold(color.accent('Commandes'))}
 ${L('hub-cli', 'ouvrir l’app interactive')}
+${L('hub-cli serve', 'démarrer l’API locale configurée')}
 ${L('/hub-cli', 'aide et liste des commandes dans l’app')}
 
 ${color.bold(color.accent('Fournisseurs'))}  codex  claude  oc (OpenCode)  higgsfield  anthropic  openai  google  xai  openrouter
@@ -218,7 +225,7 @@ async function readStdin() {
   return buf.trim();
 }
 
-async function callModel(spec, messages, { cwd, onToken, signal, system = SYSTEM } = {}) {
+async function callModel(spec, messages, { cwd, onToken, onUsage, signal, system = SYSTEM, reasoningEffort, mode } = {}) {
   const r = await resolve(spec);
   const t0 = Date.now();
   const payload = expand(messages);
@@ -226,7 +233,7 @@ async function callModel(spec, messages, { cwd, onToken, signal, system = SYSTEM
     const lastUser = payload.findLastIndex((message) => message.role === 'user');
     if (lastUser >= 0) payload[lastUser] = { ...payload[lastUser], content: `${system}\n\n${payload[lastUser].content}` };
   }
-  const text = await r.provider.ask(r.model, payload, { cwd, onToken, signal, system });
+  const text = await r.provider.ask(r.model, payload, { cwd, onToken, onUsage, signal, system, reasoningEffort, mode });
   return { id: r.id, text, ms: Date.now() - t0 };
 }
 
@@ -318,12 +325,84 @@ function savePromptLine(line) {
 }
 
 let activeRl = null;
+let activePrompt = null;
 let confirmingInput = false;
+const modelMetadata = new Map();
+
+function notice(meta, text) {
+  if (!text) return;
+  (meta.events ||= []).push({ text, at: new Date().toISOString(), after: meta.messages.length });
+  chatPrint(rule(`↔ ${text}`));
+}
+
+function applyModel(meta, id) {
+  if (meta.model === id) return;
+  notice(meta, changeNotice('model', meta.model, id));
+  meta.model = id;
+  const details = modelMetadata.get(id);
+  meta.contextWindow = details?.contextWindow;
+  meta.efforts = details?.efforts;
+  delete meta.effort;
+}
+
+async function openChoice(title, items, current) {
+  if (!activeRl?.terminal) {
+    chatPrint(items.map((item) => `${item.label}  ${item.detail || ''}`).join('\n'));
+    return null;
+  }
+  return withModal(() => choose({ title, items, current }));
+}
+
+async function withModal(run) {
+  activePrompt?.suspend?.();
+  activeRl.pause();
+  const listeners = process.stdin.listeners('keypress');
+  for (const listener of listeners) process.stdin.off('keypress', listener);
+  try {
+    return await run();
+  } finally {
+    for (const listener of listeners) process.stdin.on('keypress', listener);
+    if (process.stdin.isTTY) process.stdin.setRawMode(true);
+    activeRl.resume();
+    activePrompt?.resume?.();
+  }
+}
+
+async function pickModel(current, currentEffort) {
+  let id = current.split('/')[0];
+  let highlighted = current;
+  for (;;) {
+    if (![...modelMetadata.keys()].some((key) => key.startsWith(id + '/'))) {
+      for (const m of await provider(id).models()) modelMetadata.set(`${id}/${m.id}`, m);
+    }
+    const models = [...modelMetadata.entries()].filter(([key]) => key.startsWith(id + '/'));
+    const items = models.map(([key, m]) => ({ id: key, label: m.id, detail: m.note || id }));
+    if (!items.some((m) => m.id === current) && current.startsWith(id + '/')) items.unshift({ id: current, label: current, detail: 'Session' });
+    items.push({ id: ':provider', label: 'Autre fournisseur…', detail: 'ChatGPT, Claude, Gemini, OpenCode…' });
+    const selected = await openChoice('Modèle et effort', items, highlighted);
+    if (!selected) return null;
+    if (selected === ':provider') {
+      const other = await openChoice('Fournisseurs', PROVIDERS.filter((p) => p.ask).map((p) => ({ id: p.id, label: p.label, detail: p.auth })), id);
+      if (other) id = other;
+      continue;
+    }
+    highlighted = selected;
+    const details = modelMetadata.get(selected);
+    const efforts = supportedEfforts({ provider: id, model: selected.slice(id.length + 1), efforts: details?.efforts });
+    if (!efforts.length) return { id: selected };
+    const effort = await openChoice(`Effort · ${selected}`, [
+      { id: 'auto', label: 'Automatique', detail: 'Laisser le fournisseur choisir' },
+      ...efforts.map((level) => ({ id: level, label: level, detail: details?.effortDescriptions?.[level] || '' })),
+    ], selected === current ? currentEffort || 'auto' : 'auto');
+    if (effort) return { id: selected, effort };
+  }
+}
 
 // La bibliothèque est une interface plein écran : on la lance dans un processus à part qui reprend le terminal,
 // puis on rend la main au chat (et on relit les skills pour que les nouveaux aient leur slash).
 async function openLibrary() {
   const rl = activeRl;
+  activePrompt?.suspend?.();
   rl?.pause();
   await new Promise((resolveP) => {
     const child = spawn(process.execPath, [process.argv[1], 'skills', 'browse'], { stdio: 'inherit' });
@@ -332,32 +411,28 @@ async function openLibrary() {
   });
   if (process.stdin.isTTY) process.stdin.setRawMode(true);
   rl?.resume();
+  activePrompt?.resume?.();
   skillCache = undefined;
   chatPrint(color.muted(`  ${skillIndex().size} skills disponibles : tape / puis Tab pour les voir.`));
 }
 
 async function openSessionPicker(workdir = process.cwd()) {
   if (!activeRl?.terminal) return { action: 'quit', reason: 'pas de terminal interactif' };
-  const rl = activeRl;
-  const tempDir = fs.mkdtempSync(path.join(DATA_DIR, '.session-picker-'));
-  const resultFile = path.join(tempDir, 'result.json');
-  rl.pause();
-  try {
-    await new Promise((resolveP) => {
-      const child = spawn(process.execPath, [process.argv[1], 'sessions-picker', resultFile, workdir], { stdio: 'inherit' });
-      child.on('close', resolveP);
-      child.on('error', resolveP);
-    });
-    return fs.existsSync(resultFile) ? JSON.parse(fs.readFileSync(resultFile, 'utf8')) : { action: 'quit' };
-  } finally {
-    if (process.stdin.isTTY) process.stdin.setRawMode(true);
-    rl.resume();
-    fs.rmSync(tempDir, { recursive: true, force: true });
-  }
+  return withModal(() => runSessionPicker(listSessions(), { workdir }));
 }
 
 // Complétion par Tab des lignes qui commencent par « / » : commandes + tous les skills installés
 const CHAT_HELP = {
+  '/model': 'Choisir le fournisseur et le modèle',
+  '/cd': 'Changer de dossier : /cd chemin',
+  '/pwd': 'Afficher le dossier de travail',
+  '/diff': 'Voir les modifications Git du projet',
+  '/permissions': 'Régler les accès de cette session',
+  '/tools': 'Voir les outils disponibles avec @',
+  '/fork': 'Essayer une autre piste dans une copie de cette conversation',
+  '/find': 'Chercher du texte dans la conversation',
+  '/export': 'Retrouver la transcription Markdown enregistrée',
+  '/doctor': 'Vérifier localement le terminal, le projet et les outils',
   '/hub-cli': 'Afficher cette aide',
   '/aide': 'Afficher les commandes',
   '/add skills': 'Ouvrir la bibliothèque de skills',
@@ -367,29 +442,37 @@ const CHAT_HELP = {
   '/ask': 'Poser une question à plusieurs modèles',
   '/compact': 'Résumer l’historique pour libérer le contexte',
   '/cost': 'Voir les compteurs disponibles (sans estimer de prix)',
+  '/context': 'Voir le contexte et la limite connue du modèle',
+  '/effort': 'Choisir l’effort de raisonnement',
+  '/access': 'Choisir les droits de lecture et écriture',
+  '/admin': 'Ouvrir hub-cli en administrateur via Windows',
   '/exit': 'Quitter hub-cli',
   '/history': 'Rechercher dans les anciennes conversations',
   '/init': 'Analyser le projet et préparer ses consignes',
   '/login': 'Connecter un fournisseur ou ajouter une clé',
   '/logout': 'Retirer une clé enregistrée',
   '/mcp': 'Gérer les serveurs MCP',
-  '/model': 'Changer de modèle',
   '/models': 'Lister les modèles',
   '/new': 'Démarrer une nouvelle conversation',
+  '/rename': 'Renommer la conversation : /rename mon titre',
   '/plan': 'Basculer le mode plan (lecture seule)',
   '/resume': 'Rechercher et reprendre une session',
   '/run': 'Lancer un agent sur un dossier',
   '/sessions': 'Reprendre ou créer une conversation',
-  '/skills': 'Chercher un skill installé',
+  '/skills': 'Choisir un domaine de skills',
   '/status': 'Voir le modèle, le dossier et la session',
   '/theme': 'Choisir un thème',
   '/use': 'Choisir le modèle par défaut',
   '/clear': 'Effacer l’écran',
 };
 const CHAT_COMMANDS = Object.keys(CHAT_HELP);
+let currentTools = [];
 function chatCompleter(line) {
+  if (line.startsWith('@')) return [currentTools.filter((t) => t.name.startsWith(line)).map((t) => t.name), line];
   if (!line.startsWith('/')) return [[], line];
-  const all = [...CHAT_COMMANDS, ...[...skillIndex().keys()].map((id) => '/' + id)];
+  const groups = groupSkills([...skillIndex().values()]);
+  const all = [...new Set([...CHAT_COMMANDS, ...groups.map((g) => '/' + g.id),
+    ...(line.length > 2 ? [...skillIndex().keys()].map((id) => '/' + id) : [])])];
   const hits = all.filter((c) => c.startsWith(line));
   return [hits.length ? hits : all.filter((c) => c.includes(line.slice(1))).slice(0, 30), line];
 }
@@ -401,6 +484,118 @@ async function chatTurn(session, text, current) {
   const command = slash?.[1]?.toLowerCase();
   const tail = slash?.[2]?.trim() || '';
   const commandArgs = (s = tail) => parseArgs(s.match(/"[^"]*"|'[^']*'|\S+/g)?.map((v) => v.replace(/^["']|["']$/g, '')) || []);
+  if (command === 'fork') {
+    const title = tail || `${meta.title} · copie`;
+    const copy = createSession({ title, model: current });
+    Object.assign(copy.meta, {
+      workdir: meta.workdir, messages: structuredClone(meta.messages), title, model: current,
+      contextWindow: meta.contextWindow, effort: meta.effort, efforts: meta.efforts,
+      parent: path.basename(session.dir), projectMemory: meta.projectMemory, mode: 'plan',
+    });
+    notice(copy.meta, `Conversation créée depuis « ${meta.title} ».`);
+    saveSession(copy);
+    return { session: copy, model: current };
+  }
+  if (command === 'find') {
+    if (!tail) { chatPrint('Écris /find suivi du texte à chercher.'); return { prefill: '/find ' }; }
+    const query = tail.toLocaleLowerCase();
+    const matches = meta.messages.flatMap((m, i) => {
+      const content = String(m.content || '');
+      const hit = content.toLocaleLowerCase().indexOf(query);
+      return hit < 0 ? [] : [`${i + 1}. ${content.slice(Math.max(0, hit - 30), hit + tail.length + 80).replace(/\s+/g, ' ')}`];
+    });
+    chatPrint(matches.slice(-30).join('\n') || 'Aucun message correspondant.');
+    return {};
+  }
+  if (command === 'export') {
+    saveSession(session);
+    chatPrint(`Conversation enregistrée : ${path.join(session.dir, 'transcript.md')}`);
+    return {};
+  }
+  if (command === 'doctor') {
+    const cwd = meta.workdir || process.cwd();
+    const tools = toolEntries(cwd);
+    chatPrint([
+      `hub-cli ${VERSION} · Node ${process.versions.node}`,
+      `Terminal : ${activeRl?.terminal ? `${process.stdout.columns} colonnes × ${process.stdout.rows} lignes` : 'entrée redirigée'}`,
+      `Projet : ${cwd} (${fs.existsSync(cwd) ? 'présent' : 'introuvable'})`,
+      `${tools.length} outils ou connecteurs référencés · /tools pour les parcourir`,
+      ...['git', 'codex', 'claude', 'opencode'].map((name) => `${name} : ${which(name) ? 'installé' : 'absent du PATH'}`),
+    ].join('\n'));
+    return {};
+  }
+  if (text.startsWith('@')) {
+    const result = await runToolEntry(text, meta.workdir || process.cwd(), { confirm: makeConfirm(), readonly: meta.mode === 'plan' });
+    if (result.handled) { chatPrint(String(result.output)); return {}; }
+  }
+  if (command === 'tools') {
+    currentTools = toolEntries(meta.workdir || process.cwd());
+    const selected = await openChoice('Outils locaux et connecteurs', currentTools.map((t) => ({ id: t.name, label: t.name, detail: t.description })));
+    return selected ? { prefill: selected + ' ' } : {};
+  }
+  if (command === 'pwd' || command === 'cd') {
+    const cwd = meta.workdir || process.cwd();
+    if (!tail || command === 'pwd') { chatPrint(cwd); return {}; }
+    const input = tail.replace(/^"(.*)"$|^'(.*)'$/, (_match, double, single) => double ?? single);
+    const target = path.resolve(cwd, input.replace(/^~(?=[\\/]|$)/, () => os.homedir()));
+    if (!fs.statSync(target, { throwIfNoEntry: false })?.isDirectory()) {
+      chatPrint(`Dossier introuvable : ${target}`);
+      return {};
+    }
+    meta.workdir = target;
+    currentTools = toolEntries(target);
+    meta.projectMemory = loadProjectMemory(target);
+    notice(meta, `Dossier : ${target}`);
+    saveSession(session);
+    return {};
+  }
+  if (command === 'diff') {
+    const diff = await run('git', ['--no-pager', 'diff', '--no-ext-diff', '--stat', 'HEAD'], { cwd: meta.workdir || process.cwd() });
+    chatPrint(diff.code ? stripAnsi(diff.stderr) : diff.stdout.trim() || 'Aucune modification suivie.');
+    return {};
+  }
+  if (command === 'context') {
+    chatPrint(contextLabel({ estimatedTokens: estimateTokens(meta.messages), contextWindow: meta.contextWindow }));
+    return {};
+  }
+  if (command === 'effort') {
+    const [providerId, ...parts] = current.split('/');
+    const spec = { provider: providerId, model: parts.join('/'), efforts: meta.efforts };
+    const efforts = supportedEfforts(spec);
+    if (!efforts.length) { chatPrint('Ce fournisseur ne communique pas d’effort réglable compatible.'); return {}; }
+    const selected = tail || await openChoice('Effort · appliqué au prochain message', [
+      { id: 'auto', label: 'Automatique', detail: 'Réglage du fournisseur' },
+      ...efforts.map((id) => ({ id, label: id })),
+    ]);
+    if (!selected) return {};
+    if (selected !== 'auto' && !efforts.includes(selected)) { chatPrint(`Choisis : auto, ${efforts.join(', ')}`); return {}; }
+    notice(meta, changeNotice('effort', meta.effort || 'auto', selected) + ' Prochain message.');
+    meta.effort = selected === 'auto' ? undefined : selected;
+    saveSession(session);
+    return {};
+  }
+  if (command === 'access' || command === 'permissions') {
+    const selected = await openChoice('Accès aux fichiers', [
+      { id: 'plan', label: 'Lecture seule', detail: 'Analyser sans modifier' },
+      { id: 'normal', label: 'Travailler', detail: 'API : confirmation des écritures · Codex : dossier projet' },
+      { id: 'auto-accept', label: 'Accès étendu', detail: 'Écritures et commandes autorisées pour cette session · droits Windows actuels' },
+    ]);
+    if (selected) { meta.mode = selected; notice(meta, `Accès : ${selected}`); saveSession(session); }
+    return {};
+  }
+  if (command === 'admin') {
+    if (!IS_WIN) { chatPrint('Cette commande utilise l’élévation Windows.'); return {}; }
+    const quote = (value) => "'" + value.replace(/'/g, "''") + "'";
+    const argumentLine = `\"${path.resolve(process.argv[1])}\" chat --readonly`;
+    saveSession(session);
+    activePrompt?.suspend?.();
+    try {
+      await spawnInherit('powershell.exe', ['-NoProfile', '-Command',
+        `Start-Process -Verb RunAs -FilePath ${quote(process.execPath)} -WorkingDirectory ${quote(meta.workdir || process.cwd())} -ArgumentList ${quote(argumentLine)}`]);
+    } finally { activePrompt?.resume?.(); }
+    chatPrint('Windows gère la demande d’administration dans la nouvelle fenêtre.');
+    return {};
+  }
   if (command === 'hub-cli' || command === 'aide' || command === 'help' || text === '/?') {
     const rows = Object.entries(CHAT_HELP).map(([name, description]) => `${color.text(name.padEnd(19))} ${color.muted(description)}`);
     rows.push(`${color.text('/<skill> [demande]')} ${color.muted('Appeler un skill installé')}`);
@@ -424,7 +619,9 @@ async function chatTurn(session, text, current) {
     return {};
   }
   if (command === 'login') {
-    await cmdLogin(commandArgs());
+    activePrompt?.suspend?.();
+    try { await cmdLogin(commandArgs()); }
+    finally { activePrompt?.resume?.(); }
     return {};
   }
   if (command === 'logout') {
@@ -436,6 +633,12 @@ async function chatTurn(session, text, current) {
     return {};
   }
   if (command === 'resume') {
+    if (tail) {
+      const query = tail.toLocaleLowerCase();
+      const found = listSessions().find((s) => s.dir !== session.dir && (s.name.toLocaleLowerCase().includes(query) || s.meta.title?.toLocaleLowerCase().includes(query)));
+      if (!found) { chatPrint('Aucune session correspondante.'); return {}; }
+      return { session: loadSession(found.dir), model: found.meta.model || current };
+    }
     if (!activeRl?.terminal) {
       cmdSessions();
       return {};
@@ -486,7 +689,26 @@ async function chatTurn(session, text, current) {
     return {};
   }
   if (command === 'skills') {
-    await cmdSkills(commandArgs());
+    if (tail) { await cmdSkills(commandArgs()); return {}; }
+    const groups = groupSkills([...skillIndex().values()]);
+    const selected = await openChoice('Skills · choisir un domaine', groups.map((g) => ({ id: g.id, label: g.label, detail: `${g.skills.length} spécialités` })));
+    if (!selected) return {};
+    return chatTurn(session, '/' + selected, current);
+  }
+  if (command === 'rename') {
+    if (!tail) { chatPrint('Écris /rename suivi du titre souhaité.'); return {}; }
+    meta.title = stripAnsi(tail).replace(/[\r\n]/g, ' ').slice(0, 120);
+    saveSession(session);
+    chatPrint(`Conversation : ${meta.title}`);
+    return {};
+  }
+  const group = slash && !tail && groupSkills([...skillIndex().values()]).find((g) => g.id === command);
+  if (group) {
+    const selected = await openChoice(group.label, group.skills.map((s) => ({ id: s.id, label: s.id, detail: s.description })));
+    if (selected) {
+      // Prefill, never send a skill to a paid model merely by selecting it.
+      return { prefill: `/${selected} ` };
+    }
     return {};
   }
   if (command === 'mcp') {
@@ -605,7 +827,8 @@ async function chatTurn(session, text, current) {
     return {};
   }
   if (text === '/clear') {
-    process.stdout.write('\x1b[2J\x1b[3J\x1b[H');
+    if (activePrompt?.reset) activePrompt.reset('');
+    else process.stdout.write('\x1b[2J\x1b[3J\x1b[H');
     return {};
   }
   if (/^\/skills(\s|$)/.test(text)) {
@@ -623,12 +846,22 @@ async function chatTurn(session, text, current) {
   if (/^\/model(\s|$)/.test(text)) {
     const spec = text.slice(6).trim();
     if (!spec) {
-      chatPrint(`  modèle actuel : ${current}`);
-      return {};
+      const selected = await pickModel(current, meta.effort);
+      if (!selected) return {};
+      applyModel(meta, selected.id);
+      const change = changeNotice('effort', meta.effort || 'auto', selected.effort || 'auto');
+      if (change) notice(meta, change);
+      meta.effort = selected.effort === 'auto' ? undefined : selected.effort;
+      saveSession(session);
+      return { model: selected.id };
     }
     try {
       const id = (await resolve(spec)).id;
-      meta.model = id;
+      if (id.startsWith('codex/') && !modelMetadata.has(id)) {
+        for (const m of await provider('codex').models()) modelMetadata.set(`codex/${m.id}`, m);
+      }
+      applyModel(meta, id);
+      saveSession(session);
       chatPrint(`  ${OK} modèle : ${id}`);
       return { model: id };
     } catch (e) {
@@ -644,7 +877,11 @@ async function chatTurn(session, text, current) {
       chatPrint(`  ${KO} « /${sm[1]} » n'est ni une commande ni un skill installé. /aide pour les commandes, /add skills pour en ajouter.`);
       return {};
     }
-    text = `@${id} ${sm[2] || 'Applique ce skill à ma demande.'}`;
+    if (!sm[2]) {
+      chatPrint(`/${id} — ${skillIndex().get(id).description}\nAjoute ta demande après le nom du skill.`);
+      return { prefill: `/${id} ` };
+    }
+    text = `@${id} ${sm[2]}`;
   }
   const expanded = expandMentions(text, meta.workdir || process.cwd());
   text = expanded.text;
@@ -656,15 +893,45 @@ async function chatTurn(session, text, current) {
   }
   meta.messages.push(msg);
   if (meta.title === 'chat') meta.title = text.replace(/\s+/g, ' ').trim().slice(0, 60) || 'chat';
+  saveSession(session);
+  let requestUsage;
   try {
     const system = [SYSTEM, meta.projectMemory, meta.mode === 'plan' ? PLAN_SYSTEM_PROMPT : ''].filter(Boolean).join('\n\n');
-    const r = await showAnswer((onToken, signal) => callModel(current, meta.messages, { cwd: meta.workdir || process.cwd(), onToken, signal, system }), activeRl?.terminal);
+    const resolved = await resolve(current);
+    const options = effortOptions({ provider: resolved.provider.id, model: resolved.model, efforts: meta.efforts }, meta.effort);
+    if (resolved.provider.chat) {
+      const controller = new AbortController();
+      const stop = (_text, key) => { if (key?.name === 'escape') controller.abort(new Error('Travail interrompu.')); };
+      process.stdin.on('keypress', stop);
+      try {
+        const result = await runAgent({
+          provider: resolved.provider, model: resolved.model,
+          task: expand([msg])[0].content, history: expand(meta.messages.slice(0, -1)),
+          cwd: meta.workdir || process.cwd(), system, ...options,
+          permission: meta.mode === 'plan' ? 'readonly' : meta.mode === 'auto-accept' ? 'yolo' : 'ask',
+          confirm: makeConfirm(), signal: controller.signal,
+          onUsage: (usage) => recordUsage(meta, usage),
+          log: (text) => chatPrint(text),
+        });
+        meta.messages = result.messages;
+      } finally { process.stdin.off('keypress', stop); }
+    } else {
+    const r = await showAnswer((onToken, signal) => callModel(current, meta.messages, {
+      cwd: meta.workdir || process.cwd(),
+      onToken: (text) => { meta.streaming = (meta.streaming || '') + text; onToken(text); },
+      signal, system, ...options, mode: meta.mode === 'plan' ? 'readonly' : meta.mode === 'auto-accept' ? 'full' : 'write',
+      onUsage: (usage) => { requestUsage = usage; meta.pendingUsage = usage; },
+    }), activeRl?.terminal);
     chatPrint(color.muted(`  ${r.id} · ${fmtMs(r.ms)}\n`));
     meta.messages.push({ role: 'assistant', content: r.text, model: r.id });
+    }
   } catch (e) {
-    meta.messages.pop();
+    notice(meta, 'Tour interrompu ou en erreur ; la demande a été conservée.');
     chatPrint(`  ${KO} ${color.err(stripAnsi(e.message).split('\n').slice(0, 5).join('\n  '))}\n`);
   }
+  recordUsage(meta, requestUsage);
+  delete meta.pendingUsage;
+  delete meta.streaming;
   saveSession(session);
   return {};
 }
@@ -672,8 +939,7 @@ async function chatTurn(session, text, current) {
 async function chatLoop(session, startModel) {
   let current = startModel;
   let meta = session.meta;
-  console.log(banner({ version: VERSION, model: current, cwd: meta.workdir || process.cwd() }));
-  console.log();
+  currentTools = toolEntries(meta.workdir || process.cwd());
   const rl = readline.createInterface({
     input: process.stdin,
     output: process.stdout,
@@ -685,10 +951,20 @@ async function chatLoop(session, startModel) {
   const prompt = chatPrompt(rl,
     () => ({
       model: current, dir: meta.workdir || process.cwd(),
-      permission: `${meta.mode === 'plan' ? 'plan' : meta.mode === 'auto-accept' ? 'auto' : current.startsWith('codex/') ? 'lecture seule' : ['claude', 'oc'].includes(current.split('/')[0]) ? 'droits du CLI' : 'sans outils'} · ~${estimateTokens(meta.messages || [])} tok`,
+      title: meta.title,
+      messages: meta.messages,
+      streaming: meta.streaming,
+      usage: usageLabel(meta),
+      context: contextLabel({ estimatedTokens: estimateTokens(meta.messages), contextWindow: meta.contextWindow }),
+      permission: `${meta.mode === 'plan' ? 'lecture seule' : meta.mode === 'auto-accept' ? 'accès étendu' : 'travail'} · effort ${meta.effort || 'auto'}`,
     }),
-    (line, limit) => chatCompleter(line)[0].slice(0, limit).map(cmd => [cmd, CHAT_HELP[cmd] || skillIndex().get(cmd.slice(1))?.description || 'Skill installé']),
+    (line, limit) => chatCompleter(line)[0].slice(0, limit).map(cmd => [
+      cmd, CHAT_HELP[cmd] || currentTools.find((t) => t.name === cmd)?.description || skillIndex().get(cmd.slice(1))?.description || 'Domaine de skills',
+    ]),
   );
+  activePrompt = prompt;
+  console.log(banner({ version: VERSION, model: current, cwd: meta.workdir || process.cwd() }));
+  if (meta.messages.length || meta.events?.length) chatPrint(replaySession(meta));
   const queue = [];
   let closed = false;
   let wake = null;
@@ -724,11 +1000,15 @@ async function chatLoop(session, startModel) {
       try {
         const out = await chatTurn(session, text, current);
         if (out.session) {
+          saveSession(session);
           session = out.session;
           meta = session.meta;
+          currentTools = toolEntries(meta.workdir || process.cwd());
+          activePrompt?.reset?.(replaySession(meta));
         }
         if (out.model) current = out.model;
         if (out.exit) break;
+        if (out.prefill && rl.terminal) rl.write(out.prefill);
       } catch (e) {
         chatPrint(`  ${KO} ${color.err(stripAnsi(e.message).split('\n').slice(0, 5).join('\n  '))}\n`);
       }
@@ -738,20 +1018,28 @@ async function chatLoop(session, startModel) {
   rl.close();
   process.stdin.off('keypress', cyclePermissionMode);
   activeRl = null;
+  activePrompt = null;
   saveSession(session);
 }
 async function cmdChat(args) {
   const model = (await resolve(args.flags.model || (await defaultModel()))).id;
   const session = createSession({ title: args._.join(' ') || 'chat', model });
+  if (args.flags.readonly) session.meta.mode = 'plan';
   session.meta.workdir = path.resolve(args.flags.dir || process.cwd());
+  if (model.startsWith('codex/')) {
+    for (const item of await provider('codex').models()) modelMetadata.set(`codex/${item.id}`, item);
+    const details = modelMetadata.get(model);
+    session.meta.contextWindow = details?.contextWindow;
+    session.meta.efforts = details?.efforts;
+  }
   saveSession(session);
   await chatLoop(session, model);
 }
 
 async function cmdResume(args) {
-  const all = listSessions().filter((s) => s.meta.messages?.length);
   const want = args._[0];
-  const found = want ? all.find((s) => s.name.toLowerCase().includes(want.toLowerCase()) || s.meta.title?.toLowerCase().includes(want.toLowerCase())) : all[0];
+  const all = listSessions().filter((s) => want || s.meta.messages?.length);
+  const found = want ? all.find((s) => s.name === want) || all.find((s) => s.name.toLowerCase().includes(want.toLowerCase()) || s.meta.title?.toLowerCase().includes(want.toLowerCase())) : all[0];
   if (!found) throw new Error('Aucune session trouvée. Voir : hub-cli sessions');
   const session = loadSession(found.dir);
   session.meta.messages ||= [];
@@ -770,10 +1058,12 @@ function makeConfirm() {
     let ans;
     if (activeRl?.terminal) {
       confirmingInput = true;
+      activePrompt?.suspend?.();
       try {
         ans = await new Promise((res) => activeRl.question(question, res));
       } finally {
         confirmingInput = false;
+        activePrompt?.resume?.();
       }
     } else {
       const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -866,9 +1156,7 @@ function cmdSessions() {
 }
 
 async function cmdSessionsPicker(resultFile, workdir) {
-  const project = workdir ? path.resolve(workdir).toLowerCase() : null;
-  const sessions = listSessions().filter((item) => !project || !item.meta.workdir || path.resolve(item.meta.workdir).toLowerCase() === project);
-  const result = await runSessionPicker(sessions);
+  const result = await runSessionPicker(listSessions(), { workdir });
   if (resultFile && result.action !== 'quit') fs.writeFileSync(resultFile, JSON.stringify(result), 'utf8');
 }
 
@@ -1004,6 +1292,17 @@ export async function main(argv) {
       case 'sessions':
         cmdSessions();
         break;
+      case 'serve': {
+        const { localApi } = await import('./local-api.js');
+        const server = localApi({ token: process.env.HUB_API_TOKEN, models: (process.env.HUB_API_MODELS || '').split(',').map((s) => s.trim()).filter(Boolean) });
+        const port = Number(process.env.HUB_API_PORT || 4317);
+        await new Promise((resolveListen, reject) => {
+          server.once('error', reject);
+          server.listen(port, '127.0.0.1', resolveListen);
+        });
+        console.log(`API locale : http://127.0.0.1:${server.address().port}/v1 · Ctrl+C pour arrêter.`);
+        break;
+      }
       case 'sessions-picker':
         await cmdSessionsPicker(args._[0], args._[1]);
         break;

@@ -86,7 +86,7 @@ export const opencode = {
     if (r.code !== 0 && !out) throw new Error(stripAnsi(r.stderr).trim() || `opencode a échoué (code ${r.code})`);
     return out;
   },
-  async ask(model, messages, { cwd, onToken } = {}) {
+  async ask(model, messages, { cwd, onToken, signal, mode = 'readonly' } = {}) {
     const bin = opencodeBin();
     if (!bin) throw NOT_INSTALLED('opencode');
     let text = '';
@@ -106,8 +106,12 @@ export const opencode = {
         err.push(ev.error?.data?.message || ev.error?.message || JSON.stringify(ev.error || ev));
       }
     };
-    const r = await run(bin, ['run', '-m', model, '--format', 'json', flatten(messages)], {
-      cwd,
+    const args = ['run', '-m', model, '--format', 'json'];
+    if (mode === 'readonly') args.push('--agent', 'plan');
+    else if (mode === 'full') args.push('--auto');
+    args.push(flatten(messages));
+    const r = await run(bin, args, {
+      cwd, signal,
       onStdout: (d) => {
         buf += d;
         let i;
@@ -145,7 +149,18 @@ export const codex = {
     } catch {
       /* pas de config */
     }
-    return [{ id: 'default', note: cfg ? `modèle de ton config : ${cfg}` : 'modèle par défaut de Codex' }];
+    let cached = [];
+    try {
+      const data = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.codex', 'models_cache.json'), 'utf8'));
+      cached = (data.models || []).filter((m) => typeof m.slug === 'string').map((m) => ({
+        id: m.slug, note: m.display_name || '',
+        contextWindow: m.context_window,
+        efforts: (m.supported_reasoning_levels || []).map((level) => level.effort).filter(Boolean),
+        effortDescriptions: Object.fromEntries((m.supported_reasoning_levels || []).map((level) => [level.effort, level.description])),
+      }));
+    } catch { /* métadonnées locales facultatives */ }
+    const selected = cached.find((m) => m.id === cfg);
+    return [{ ...selected, id: 'default', note: cfg ? `modèle de ta config : ${cfg}` : 'modèle par défaut de Codex' }, ...cached];
   },
   async agent(model, task, { cwd, mode = 'write', onOutput } = {}) {
     const l = codexLaunch();
@@ -159,15 +174,17 @@ export const codex = {
     if (r.code !== 0 && !out) throw new Error(stripAnsi(r.stderr).trim().split('\n').slice(-6).join('\n') || `codex a échoué (code ${r.code})`);
     return out;
   },
-  async ask(model, messages, { cwd } = {}) {
+  async ask(model, messages, { cwd, signal, reasoningEffort, mode = 'readonly' } = {}) {
     const l = codexLaunch();
     if (!l) throw NOT_INSTALLED('codex');
     const outDir = ensureDir(path.join(os.tmpdir(), 'hub-cli'));
     const outFile = path.join(outDir, `codex-${process.pid}-${Date.now()}.txt`);
-    const args = [...l.pre, 'exec', '--skip-git-repo-check', '--ephemeral', '-s', 'read-only', '-o', outFile];
+    const sandbox = { readonly: 'read-only', write: 'workspace-write', full: 'danger-full-access' }[mode] || 'read-only';
+    const args = [...l.pre, 'exec', '--skip-git-repo-check', '--ephemeral', '-s', sandbox, '-o', outFile];
+    if (reasoningEffort) args.push('-c', `model_reasoning_effort=${JSON.stringify(reasoningEffort)}`);
     if (model && model !== 'default') args.push('-m', model);
     args.push('-');
-    const r = await run(l.cmd, args, { cwd, input: flatten(messages) });
+    const r = await run(l.cmd, args, { cwd, input: flatten(messages), signal });
     let text = '';
     try {
       text = fs.readFileSync(outFile, 'utf8').trim();
@@ -222,10 +239,11 @@ export const claude = {
     if (r.code !== 0 || !out) throw new Error(out || cleanClaude(r.stderr) || `claude a échoué (code ${r.code})`);
     return out;
   },
-  async ask(model, messages, { cwd } = {}) {
+  async ask(model, messages, { cwd, signal, mode = 'readonly' } = {}) {
     const bin = claudeBin();
     if (!bin) throw NOT_INSTALLED('claude');
-    const r = await run(bin, ['-p', '--model', model], { cwd, input: flatten(messages) });
+    const permission = { readonly: 'plan', write: 'acceptEdits', full: 'bypassPermissions' }[mode] || 'plan';
+    const r = await run(bin, ['-p', '--model', model, '--permission-mode', permission], { cwd, signal, input: flatten(messages) });
     const out = cleanClaude(r.stdout);
     if (r.code !== 0 || !out) throw new Error(out || cleanClaude(r.stderr) || `claude a échoué (code ${r.code})`);
     return out;

@@ -43,6 +43,14 @@ test('Ctrl+N propose une nouvelle conversation depuis le sélecteur', () => {
   assert.deepEqual(state.result, { action: 'new' });
 });
 
+test('Ctrl+A donne accès aux conversations des autres projets', () => {
+  const items = sessions.map((s, i) => ({ ...s, meta: { ...s.meta, workdir: i ? 'C:/other' : 'C:/project' } }));
+  let state = initialState(items, 12, 'C:/project');
+  assert.equal(state.items.length, 1);
+  state = reduce(state, { ctrl: true, name: 'a' });
+  assert.equal(state.items.length, 2);
+});
+
 test('le résumé indique une estimation sans inventer la fenêtre du modèle', () => {
   const lines = render(initialState(sessions), { width: 100, height: 18 });
   assert.ok(lines.every((line) => vlen(line) <= 100));

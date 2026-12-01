@@ -48,3 +48,31 @@ Tout est dans `%APPDATA%\hub-cli\` (hors de ce dépôt) : `secrets.json` (clés,
 - [docs/ROADMAP.md](docs/ROADMAP.md) : ce qui reste
 - [docs/CHOICES.md](docs/CHOICES.md) : les décisions et leurs raisons
 - [docs/ABOUT.md](docs/ABOUT.md) : l'état actuel en détail
+# Prise en main du chat 0.7
+
+Lance `hub-cli`, puis écris ton message. Tape `/` pour afficher les commandes : ↑↓ déplace la sélection, les lettres filtrent la liste, Entrée valide et Tab complète. Tape `@` pour les outils locaux et les serveurs MCP configurés. Les services externes gardent leurs propres prérequis de connexion.
+
+| Action | Dans le chat |
+|---|---|
+| Choisir un modèle, puis son effort si disponible | `/model` ; Échap revient sans appliquer le choix inachevé |
+| Reprendre ou renommer | `/sessions`, `/rename Nouveau titre` |
+| Changer de projet ou afficher son chemin | `/cd "C:\mon projet"`, `/pwd` |
+| Choisir un skill | `/adobe`, `/skills` ou `/<skill> ta demande` |
+| Vérifier les droits ou la taille du contexte | `/permissions`, `/context` |
+| Voir le résumé des modifications suivies par Git | `/diff` |
+| Essayer une piste sans modifier la conversation d’origine | `/fork Autre piste` |
+| Retrouver un passage, le fichier Markdown ou un diagnostic | `/find texte`, `/export`, `/doctor` |
+
+La consommation affichée correspond aux compteurs effectivement reçus. Le contexte est une estimation ; le coût n’apparaît en dollars que si le fournisseur communique un montant. `/admin` ouvre une nouvelle session Windows en lecture seule après confirmation UAC ; les droits d’une session ordinaire ne changent pas.
+
+### API locale
+
+`hub-cli serve` écoute uniquement `127.0.0.1`, port `4317` (`HUB_API_PORT` pour le changer). Fournis `HUB_API_TOKEN` via ton environnement (secret aléatoire d’au moins 32 caractères). Chaque requête exige `Authorization: Bearer <token>`. Le serveur n’est pas démarré par le chat.
+
+| Route | Réponse |
+|---|---|
+| `GET /v1/models` | Modèles autorisés par `HUB_API_MODELS` (identifiants séparés par des virgules) |
+| `GET /v1/sessions` | Identifiant, titre, dernière activité et modèle de chaque session locale |
+| `POST /v1/chat` | JSON `{"model":"fournisseur/modèle","messages":[{"role":"user","content":"Bonjour"}]}` → texte et utilisation rapportée |
+
+La liste de modèles HTTP est vide par défaut. Le choix d’un modèle facturé dans cette liste autorise des appels facturables à travers l’API. L’API ne donne pas accès au shell ni aux outils fichiers. Pour vérifier sans clé fournisseur : `npm test`. Pour le parcours clavier sous Windows avec Python : `python test/terminal-smoke.py`.

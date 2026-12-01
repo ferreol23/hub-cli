@@ -77,6 +77,14 @@ export function clip(text, width) {
   return width > 1 ? wrap(plain, width - 1)[0] + '…' : '…';
 }
 
+export function tailToWidth(text, width) {
+  const parts = Array.from(segments.segment(text), ({ segment }) => segment);
+  let used = 0;
+  let start = parts.length;
+  while (start && used + cells(parts[start - 1]) <= width) used += cells(parts[--start]);
+  return parts.slice(start).join('');
+}
+
 // Garde les mots entiers dans le texte ; les chemins et les URL peuvent se couper.
 export function wrapWords(text, width) {
   return String(text).split(/\r?\n/).flatMap(paragraph => {

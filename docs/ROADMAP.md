@@ -42,3 +42,8 @@
 - [x] 94 skills compatibles déjà partagés dans OpenCode (`skills sync` : tous présents, chemin déclaré)
 - [ ] Vérifier le rendu et les raccourcis dans Windows Terminal
 - [ ] Examiner des plugins conçus pour OpenCode ; les plugins Claude ne sont pas importables tels quels
+
+## 0.7 · Découverte au clavier
+- [x] `/` et `@` filtrables au clavier, choix modèle → effort, sessions nommées et changement de projet.
+- [x] Test ConPTY Windows isolé : navigation, sélection, reprise, redimensionnement, création et sortie sans appel de modèle.
+- [x] API locale explicite et authentifiée ; tests du chat HTTP avec fournisseur simulé.

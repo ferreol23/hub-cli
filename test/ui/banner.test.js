@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { stripVTControlCharacters } from 'node:util';
 import { pixelF } from '../../src/ui/banner.js';
 
-test('le F de marque reste un pixel F lisible avec une extrusion en profondeur', () => {
+test('le F garde deux barres nettes et une tige sans ombre qui remplit les vides', () => {
   const rows = pixelF().map(stripVTControlCharacters);
-  assert.equal(rows.length, 7);
-  assert.ok(rows[0].startsWith('█████'));
-  assert.ok(rows[2].startsWith('████'));
-  assert.ok(rows[5].startsWith('█'));
-  assert.ok(rows[6].includes('█'));
+  assert.equal(rows.length, 5);
+  assert.equal(rows[0], '████████');
+  assert.equal(rows[2], '██████  ');
+  assert.equal(rows[4], '██      ');
+  assert.ok(rows.every((row) => row.length === 8));
 });
