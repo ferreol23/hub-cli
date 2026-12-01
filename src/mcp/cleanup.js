@@ -30,7 +30,7 @@ export function signatures(cfg) {
 }
 
 export function planCleanup(servers) {
-  if (!IS_WIN) throw new Error("hub mcp cleanup ne gère que Windows pour l'instant");
+  if (!IS_WIN) throw new Error("hub-cli mcp cleanup ne gère que Windows pour l'instant");
   const procs = listProcesses();
   const byPid = new Map(procs.map((p) => [p.ProcessId, p]));
   const children = new Map();

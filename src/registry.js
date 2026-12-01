@@ -40,7 +40,7 @@ export async function resolve(spec) {
   const hits = all.filter((m) => m.model === spec || m.model.endsWith('/' + spec) || m.id === spec);
   if (hits.length === 1) return { provider: provider(hits[0].provider), model: hits[0].model, id: hits[0].id };
   if (hits.length > 1) throw new Error(`« ${spec} » est ambigu : ${hits.map((h) => h.id).join(', ')}`);
-  throw new Error(`Modèle inconnu : « ${spec} ». Voir : hub models`);
+  throw new Error(`Modèle inconnu : « ${spec} ». Voir : hub-cli models`);
 }
 
 export async function defaultModel() {

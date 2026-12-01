@@ -1,21 +1,36 @@
-import { color, gradient, theme } from './theme.js';
-import { box, glyph, cols } from './layout.js';
+import { color, theme } from './theme.js';
+import { box, cols, vlen } from './layout.js';
 
-// Logo en blocs, 3 lignes, dégradé de gauche à droite
-const LOGO = ['█ █ █ █ ██▄', '███ █ █ ███', '█ █ ███ ██▀'];
-const LOGO_ASCII = ['H H U U BB ', 'HHH U U BBB', 'H H UUU BB '];
-
-export function banner({ version, model, cwd, name = 'Ferreol', hint = '/aide pour les commandes' } = {}) {
-  const logo = theme.ascii ? LOGO_ASCII : LOGO;
-  const info = [
-    color.bold(color.text(`Bienvenue ${name}`)),
-    `${color.muted('modèle  ')}${color.accent(model || '—')}`,
-    `${color.muted('dossier ')}${color.text(shorten(cwd || process.cwd(), Math.max(20, cols() - 34)))}`,
-  ];
-  const lines = ['', ...logo.map((row, i) => '  ' + gradient(row, 'accent', 'accent2') + '    ' + info[i]), '', '  ' + color.muted(hint), ''];
-  return box(lines, { title: `${glyph().spark} hub-cli v${version}`, paint: color.accent });
+export function pixelF(ascii = theme.ascii) {
+  const faceRows = ['#####', '#....', '####.', '#....', '#....', '#....'];
+  const face = new Set();
+  const depth = new Set();
+  faceRows.forEach((row, y) => [...row].forEach((cell, x) => {
+    if (cell === '#') {
+      face.add(`${x},${y}`);
+      depth.add(`${x + 1},${y + 1}`);
+    }
+  }));
+  const pixel = ascii ? '#' : '█';
+  return Array.from({ length: 7 }, (_, y) =>
+    Array.from({ length: 6 }, (_, x) => {
+      const point = `${x},${y}`;
+      if (face.has(point)) return color.text(pixel);
+      if (depth.has(point)) return color.muted(pixel);
+      return ' ';
+    }).join(''),
+  );
 }
 
-function shorten(p, max) {
-  return p.length <= max ? p : '…' + p.slice(p.length - max + 1);
+export function banner({ version, model, cwd, hint = '/ pour les commandes · @ pour un fichier · ! pour une commande shell' } = {}) {
+  const mark = pixelF();
+  const details = [
+    color.text('HUB-CLI') + color.muted(`  v${version}`),
+    ...(model ? [color.muted(model)] : []),
+    ...(cwd ? [color.muted(cwd)] : []),
+    color.muted(hint),
+  ];
+  const lines = Array.from({ length: Math.max(mark.length, details.length) }, (_, i) => `${mark[i]}  ${details[i] || ''}`);
+  const width = Math.min(cols(), Math.max(36, ...lines.map((line) => vlen(line) + 4)));
+  return box(lines, { title: 'workspace', width, paint: color.border });
 }

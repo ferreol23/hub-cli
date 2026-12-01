@@ -19,9 +19,18 @@ import { rule, box, glyph, cols } from './ui/layout.js';
 import { MdStream, renderMarkdown } from './ui/markdown.js';
 import { startSpinner } from './ui/spinner.js';
 import { banner } from './ui/banner.js';
+import { chatPrint, chatPrompt, toolCall, toolResult } from './ui/chat.js';
+import { runSessionPicker } from './ui/sessions.js';
 import { catalogCommand, libraryCommand } from './library/cmd.js';
+import { isCustomCommand, expandCommand } from './features/custom-commands.js';
+import { expandMentions } from './features/mentions.js';
+import { runBang } from './features/shell-bang.js';
+import { compactMessages, statusReport, costReport, estimateTokens } from './features/context.js';
+import { buildInitPrompt, loadProjectMemory } from './features/init.js';
+import { cycleMode, PLAN_SYSTEM_PROMPT } from './features/plan-mode.js';
+import { listAgents, runSubagent } from './features/subagents.js';
 
-const VERSION = '0.5.0';
+const VERSION = '0.6.0';
 
 let skillCache;
 function skillIndex() {
@@ -85,30 +94,12 @@ function help() {
   console.log(`${banner({ version: VERSION, hint: 'tous tes modèles, un seul endroit' })}
 
 ${color.bold(color.accent('Commandes'))}
-${L('hub-cli', 'état de tes comptes')}
-${L('hub-cli models [fournisseur] [--all]', 'tous les modèles disponibles')}
-${L('hub-cli accounts', 'état détaillé de chaque compte')}
-${L('hub-cli login <fournisseur>', 'connecter un compte ou ajouter une clé')}
-${L('hub-cli logout <fournisseur>', 'retirer une clé')}
-${L('hub-cli ask "question" -m a,b,c', 'même question à un ou plusieurs modèles')}
-${L('hub-cli chat [-m modèle]', 'conversation (un dossier par session)')}
-${L('hub-cli resume [nom]', 'reprendre une session')}
-${L('hub-cli sessions', 'liste des sessions')}
-${L('hub-cli use <modèle>', 'modèle par défaut')}
-${L('hub-cli skills [filtre|show <id>|sync]', 'tes skills ; /nom dans le chat (ou @nom) les charge')}
-${L('hub-cli skills browse', 'bibliothèque de 9 600+ skills, par groupe (ou /add skills)')}
-${L('hub-cli skills search|add|info|remove|new', 'chercher, installer (id, dossier, zip, lien, owner/repo)…')}
-${L('hub-cli skills catalog [sync|sources]', 'mettre à jour / voir le catalogue')}
-${L('hub-cli run "tâche" -m <modèle> --dir <dossier>', 'agent : lit, écrit, lance des commandes, cherche le web')}
-${L('   (--readonly lecture seule · --yolo tout autorisé)', '')}
-${L('hub-cli history [mot]', 'historique de toutes les sessions, avec recherche')}
-${L('hub-cli mcp [list|tools|call|add|import|sync]', 'serveurs MCP (Blender, After Effects, Obsidian…)')}
-${L('hub-cli theme [use <nom>|set <rôle> <couleur>]', 'couleurs de l\'interface (8 thèmes + les tiennes)')}
+${L('hub-cli', 'ouvrir l’app interactive')}
+${L('/hub-cli', 'aide et liste des commandes dans l’app')}
 
 ${color.bold(color.accent('Fournisseurs'))}  codex  claude  oc (OpenCode)  higgsfield  anthropic  openai  google  xai  openrouter
 ${color.bold(color.accent('Modèles'))}       fournisseur/modèle, par exemple ${color.accent2('codex/default')}, ${color.accent2('oc/opencode/big-pickle')}, ${color.accent2('claude/sonnet')}
-${color.bold(color.accent('Dans le chat'))}  /aide  /model  /models  /skills  /theme  /clear  /exit
-${color.bold(color.accent('Alias'))}         ${color.accent2('hub')} fait la même chose que ${color.accent2('hub-cli')}
+${color.bold(color.accent('Dans l’app'))}    /hub-cli pour l’aide · toutes les fonctions sont accessibles depuis la saisie
 `);
 }
 
@@ -124,12 +115,17 @@ async function cmdAccounts() {
       return { p, s };
     }),
   );
-  console.log(rule('comptes'));
-  for (const { p, s } of rows) {
-    console.log(`  ${s.ok ? OK : KO} ${pad(s.ok ? color.bold(color.text(p.id)) : color.muted(p.id), 22)} ${pad(s.ok ? color.text(p.label) : color.muted(p.label), 26)} ${color.muted(s.detail)}`);
-  }
   const ready = rows.filter((r) => r.s.ok).length;
-  console.log(`\n  ${color.bold(color.accent(`${ready}/${rows.length}`))} ${color.muted('prêts')}`);
+  const filled = Math.round((ready / Math.max(rows.length, 1)) * 16);
+  const gauge = color.text('━'.repeat(filled)) + color.border('─'.repeat(16 - filled));
+  const cards = rows.map(({ p, s }) =>
+    `${s.ok ? color.text('●') : color.muted('○')} ${color.bold(p.id.padEnd(14))} ${pad(color.muted(p.label), 22)} ${color.muted(s.detail)}`,
+  );
+  console.log(box([
+    `${color.bold(`${ready}/${rows.length}`)} ${color.muted('comptes prêts')}  ${gauge}`,
+    '',
+    ...cards,
+  ], { title: 'Comptes connectés', paint: color.border }));
 }
 
 async function cmdModels(args) {
@@ -222,33 +218,48 @@ async function readStdin() {
   return buf.trim();
 }
 
-async function callModel(spec, messages, { cwd, onToken } = {}) {
+async function callModel(spec, messages, { cwd, onToken, signal, system = SYSTEM } = {}) {
   const r = await resolve(spec);
   const t0 = Date.now();
-  const text = await r.provider.ask(r.model, expand(messages), { cwd, onToken, system: SYSTEM });
+  const payload = expand(messages);
+  if (r.provider.kind === 'cli' && system && payload.length) {
+    const lastUser = payload.findLastIndex((message) => message.role === 'user');
+    if (lastUser >= 0) payload[lastUser] = { ...payload[lastUser], content: `${system}\n\n${payload[lastUser].content}` };
+  }
+  const text = await r.provider.ask(r.model, payload, { cwd, onToken, signal, system });
   return { id: r.id, text, ms: Date.now() - t0 };
 }
 
 // Attente animée, puis la réponse en Markdown rendu (au fil de l'eau si le modèle le permet)
-async function showAnswer(run) {
-  const sp = startSpinner();
+async function showAnswer(run, interruptible = false) {
+  const sp = startSpinner(undefined, { interruptible });
+  const controller = new AbortController();
+  const interruption = interruptible && new Promise((_, reject) => {
+    controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true });
+  });
+  const stopOnEscape = (_, key) => {
+    if (key?.name === 'escape') controller.abort(new Error('Affichage interrompu.'));
+  };
+  if (interruptible) process.stdin.on('keypress', stopOnEscape);
   const md = new MdStream((s) => process.stdout.write(s));
   let streamed = false;
   try {
-    const r = await run((t) => {
+    const answer = run((t) => {
+      if (controller.signal.aborted) return;
       if (!streamed) {
         sp.stop();
         streamed = true;
       }
       md.write(t);
-    });
+    }, controller.signal);
+    const r = interruptible ? await Promise.race([answer, interruption]) : await answer;
     sp.stop();
     if (!streamed) md.write(r.text);
     md.end();
     return r;
-  } catch (e) {
+  } finally {
+    if (interruptible) process.stdin.off('keypress', stopOnEscape);
     sp.stop();
-    throw e;
   }
 }
 
@@ -307,6 +318,7 @@ function savePromptLine(line) {
 }
 
 let activeRl = null;
+let confirmingInput = false;
 
 // La bibliothèque est une interface plein écran : on la lance dans un processus à part qui reprend le terminal,
 // puis on rend la main au chat (et on relit les skills pour que les nouveaux aient leur slash).
@@ -321,11 +333,59 @@ async function openLibrary() {
   if (process.stdin.isTTY) process.stdin.setRawMode(true);
   rl?.resume();
   skillCache = undefined;
-  console.log(color.muted(`  ${skillIndex().size} skills disponibles : tape / puis Tab pour les voir.`));
+  chatPrint(color.muted(`  ${skillIndex().size} skills disponibles : tape / puis Tab pour les voir.`));
+}
+
+async function openSessionPicker() {
+  if (!activeRl?.terminal) return { action: 'quit', reason: 'pas de terminal interactif' };
+  const rl = activeRl;
+  const tempDir = fs.mkdtempSync(path.join(DATA_DIR, '.session-picker-'));
+  const resultFile = path.join(tempDir, 'result.json');
+  rl.pause();
+  try {
+    await new Promise((resolveP) => {
+      const child = spawn(process.execPath, [process.argv[1], 'sessions-picker', resultFile], { stdio: 'inherit' });
+      child.on('close', resolveP);
+      child.on('error', resolveP);
+    });
+    return fs.existsSync(resultFile) ? JSON.parse(fs.readFileSync(resultFile, 'utf8')) : { action: 'quit' };
+  } finally {
+    if (process.stdin.isTTY) process.stdin.setRawMode(true);
+    rl.resume();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
 }
 
 // Complétion par Tab des lignes qui commencent par « / » : commandes + tous les skills installés
-const CHAT_COMMANDS = ['/aide', '/add skills', '/model', '/models', '/skills', '/theme', '/clear', '/exit'];
+const CHAT_HELP = {
+  '/hub-cli': 'Afficher cette aide',
+  '/aide': 'Afficher les commandes',
+  '/add skills': 'Ouvrir la bibliothèque de skills',
+  '/accounts': 'Voir les comptes connectés',
+  '/agent': 'Lancer un sous-agent sur une tâche précise',
+  '/agents': 'Lister les sous-agents disponibles',
+  '/ask': 'Poser une question à plusieurs modèles',
+  '/compact': 'Résumer l’historique pour libérer le contexte',
+  '/cost': 'Voir les compteurs disponibles (sans estimer de prix)',
+  '/exit': 'Quitter hub-cli',
+  '/history': 'Rechercher dans les anciennes conversations',
+  '/init': 'Analyser le projet et préparer ses consignes',
+  '/login': 'Connecter un fournisseur ou ajouter une clé',
+  '/logout': 'Retirer une clé enregistrée',
+  '/mcp': 'Gérer les serveurs MCP',
+  '/model': 'Changer de modèle',
+  '/models': 'Lister les modèles',
+  '/plan': 'Basculer le mode plan (lecture seule)',
+  '/resume': 'Reprendre une session précédente',
+  '/run': 'Lancer un agent sur un dossier',
+  '/sessions': 'Lister les conversations',
+  '/skills': 'Chercher un skill installé',
+  '/status': 'Voir le modèle, le dossier et la session',
+  '/theme': 'Choisir un thème',
+  '/use': 'Choisir le modèle par défaut',
+  '/clear': 'Effacer l’écran',
+};
+const CHAT_COMMANDS = Object.keys(CHAT_HELP);
 function chatCompleter(line) {
   if (!line.startsWith('/')) return [[], line];
   const all = [...CHAT_COMMANDS, ...[...skillIndex().keys()].map((id) => '/' + id)];
@@ -336,8 +396,148 @@ function chatCompleter(line) {
 // Un tour de conversation : commande /… ou message à envoyer au modèle
 async function chatTurn(session, text, current) {
   const { meta } = session;
+  const slash = text.match(/^\/([\w.-]+)(?:\s+([\s\S]*))?$/);
+  const command = slash?.[1]?.toLowerCase();
+  const tail = slash?.[2]?.trim() || '';
+  const commandArgs = (s = tail) => parseArgs(s.match(/"[^"]*"|'[^']*'|\S+/g)?.map((v) => v.replace(/^["']|["']$/g, '')) || []);
+  if (command === 'hub-cli' || command === 'aide' || command === 'help' || text === '/?') {
+    const rows = Object.entries(CHAT_HELP).map(([name, description]) => `${color.text(name.padEnd(19))} ${color.muted(description)}`);
+    rows.push(`${color.text('/<skill> [demande]')} ${color.muted('Appeler un skill installé')}`);
+    rows.push(`${color.text('@fichier')} ${color.muted('Ajouter le contenu d’un fichier au message')}`);
+    rows.push(`${color.text('!commande')} ${color.muted('Exécuter explicitement une commande shell')}`);
+    rows.push(`${color.text('Shift+Tab')} ${color.muted('Changer le mode de permission')}`);
+    console.log(box(rows, { title: 'hub-cli · commandes', paint: color.border }));
+    return {};
+  }
+  if (command === 'accounts' || command === 'status') {
+    if (command === 'accounts') await cmdAccounts();
+    else chatPrint(statusReport(meta, meta.messages || []));
+    return {};
+  }
+  if (command === 'cost') {
+    chatPrint(costReport(meta.usage || {}));
+    return {};
+  }
+  if (command === 'models') {
+    await cmdModels(commandArgs());
+    return {};
+  }
+  if (command === 'login') {
+    await cmdLogin(commandArgs());
+    return {};
+  }
+  if (command === 'logout') {
+    cmdLogout(commandArgs());
+    return {};
+  }
+  if (command === 'ask') {
+    await cmdAsk(commandArgs());
+    return {};
+  }
+  if (command === 'resume') {
+    const query = tail.toLowerCase();
+    const found = listSessions()
+      .filter((item) => item.dir !== session.dir && item.meta.messages?.length)
+      .find((item) => !query || item.name.toLowerCase().includes(query) || item.meta.title?.toLowerCase().includes(query));
+    if (!found) {
+      chatPrint('Aucune session correspondante.');
+      return {};
+    }
+    const resumed = loadSession(found.dir);
+    resumed.meta.messages ||= [];
+    chatPrint(`Session reprise : ${found.meta.title || found.name}`);
+    return { session: resumed, model: resumed.meta.model || current };
+  }
+  if (command === 'sessions') {
+    const picked = await openSessionPicker();
+    if (picked.action === 'resume') {
+      const resumed = loadSession(picked.dir);
+      resumed.meta.messages ||= [];
+      chatPrint(`Session reprise : ${resumed.meta.title || path.basename(resumed.dir)}`);
+      return { session: resumed, model: resumed.meta.model || current };
+    }
+    if (!activeRl?.terminal) cmdSessions();
+    return {};
+  }
+  if (command === 'use') {
+    await cmdUse(commandArgs());
+    return {};
+  }
+  if (command === 'skills') {
+    await cmdSkills(commandArgs());
+    return {};
+  }
+  if (command === 'mcp') {
+    await cmdMcp(commandArgs(), opencodeBin());
+    return {};
+  }
+  if (command === 'history') {
+    cmdHistory(commandArgs());
+    return {};
+  }
+  if (command === 'run') {
+    const args = commandArgs();
+    if (!args.flags.dir) args.flags.dir = meta.workdir || process.cwd();
+    if (!args.flags.model) args.flags.model = current;
+    if (meta.mode === 'plan') args.flags.readonly = true;
+    if (meta.mode === 'auto-accept') args.flags.yolo = true;
+    await cmdRun(args);
+    return {};
+  }
+  if (command === 'agents') {
+    chatPrint(listAgents(meta.workdir || process.cwd()).map((agent) => `  ${color.text(agent.name)}  ${color.muted(agent.description)}`).join('\n'));
+    return {};
+  }
+  if (command === 'agent' || command === 'subagent') {
+    const match = tail.match(/^([\w.-]+)\s+([\s\S]+)$/);
+    if (!match) {
+      chatPrint('Utilisation : /agent <nom> <tâche> · /agents pour la liste');
+      return {};
+    }
+    const resolved = await resolve(current);
+    const result = await runSubagent({
+      agent: match[1], task: match[2], cwd: meta.workdir || process.cwd(),
+      provider: resolved.provider, model: resolved.model, permission: meta.mode === 'plan' ? 'readonly' : meta.mode === 'auto-accept' ? 'full' : 'ask',
+      confirm: makeConfirm(),
+    });
+    chatPrint(result || '(aucun résultat)');
+    return {};
+  }
+  if (command === 'compact') {
+    const summarized = await compactMessages(meta.messages || [], async (older) => {
+      const result = await callModel(current, [
+        { role: 'user', content: `Résume fidèlement le contexte suivant en français, en gardant décisions, faits et tâches en cours :\n\n${older.map((m) => `${m.role}: ${m.content}`).join('\n\n')}` },
+      ], { cwd: session.dir });
+      return result.text;
+    });
+    meta.messages = summarized;
+    saveSession(session);
+    chatPrint('Historique résumé.');
+    return {};
+  }
+  if (command === 'init') {
+    meta.projectMemory = loadProjectMemory(meta.workdir || process.cwd());
+    text = buildInitPrompt(meta.workdir || process.cwd());
+    chatPrint('Analyse du projet demandée. Je proposerai un HUB.md ; rien ne sera écrit sans validation.');
+  }
+  if (command === 'plan') {
+    meta.mode = meta.mode === 'plan' ? 'normal' : 'plan';
+    chatPrint(meta.mode === 'plan' ? PLAN_SYSTEM_PROMPT : `Mode : ${meta.mode}`);
+    return {};
+  }
+  if (text.startsWith('!')) {
+    const result = await runBang(text, meta.workdir || process.cwd());
+    text = `Commande shell exécutée : ${text}\nCode de sortie : ${result.code}\n\nRésultat :\n${result.output}`;
+  }
+  const builtinCommands = new Set(Object.keys(CHAT_HELP).map((name) => name.slice(1)));
+  const custom = slash
+    && !/^\/(?:add|ajouter)\s+skills?$/i.test(text)
+    && text !== '/library'
+    && isCustomCommand(command, builtinCommands, new Set(skillIndex().keys()))
+    && expandCommand(command, tail, meta.workdir || process.cwd());
+  if (custom) text = custom;
   if (text === '/aide' || text === '/help' || text === '/?') {
-    const row = (c, d) => `${color.accent(pad(c, 24))}${color.muted(d)}`;
+    const row = (c, d) => `${color.text(c)}  ${color.muted(d)}`;
     console.log(
       box(
         [
@@ -363,8 +563,11 @@ async function chatTurn(session, text, current) {
   if (/^\/theme(\s|$)/.test(text)) {
     const parts = text.slice(6).trim().split(/\s+/).filter(Boolean);
     try {
-      if (!parts.length) cmdTheme({ _: ['list'], flags: {} });
-      else if (parts[0] === 'set') {
+      if (!parts.length) {
+        chatPrint(color.text(`Thème actuel : ${theme.name}`));
+        for (const [name, colors] of Object.entries(THEMES)) console.log(`  ${swatch(colors)}  ${name}`);
+        chatPrint(color.muted('/theme <nom> · /theme reset · /theme set <rôle> <couleur>'));
+      } else if (parts[0] === 'set') {
         setColor(parts[1], parts[2]);
         console.log(`  ${OK} ${parts[1]} = ${parseColor(parts[2])}`);
       } else if (parts[0] === 'reset') {
@@ -375,7 +578,7 @@ async function chatTurn(session, text, current) {
         console.log(`  ${OK} thème « ${parts[0]} »`);
       }
     } catch (e) {
-      console.log(`  ${KO} ${e.message}`);
+      chatPrint(`  ${KO} ${e.message}`);
     }
     return {};
   }
@@ -386,28 +589,28 @@ async function chatTurn(session, text, current) {
   if (/^\/skills(\s|$)/.test(text)) {
     const f = text.slice(7).trim().toLowerCase();
     const list = [...skillIndex().values()].filter((s) => !f || s.id.includes(f) || s.description.toLowerCase().includes(f));
-    console.log(list.slice(0, 40).map((s) => `  @${pad(s.id, 34)} ${color.dim(s.description.slice(0, 70))}`).join('\n') || '  aucun');
-    console.log(color.dim('  écris @nom-du-skill dans ton message pour le charger'));
+    chatPrint(list.slice(0, 40).map((s) => `  @${s.id}  ${color.dim(s.description.slice(0, 70))}`).join('\n') || '  aucun');
+    chatPrint(color.dim('  Écris @nom-du-skill dans ton message pour le charger.'));
     return {};
   }
   if (text === '/models') {
     const all = await allModels();
-    console.log(all.slice(0, 40).map((m) => '  ' + m.id).join('\n'));
+    chatPrint(all.slice(0, 40).map((m) => '  ' + m.id).join('\n'));
     return {};
   }
   if (/^\/model(\s|$)/.test(text)) {
     const spec = text.slice(6).trim();
     if (!spec) {
-      console.log(`  modèle actuel : ${current}`);
+      chatPrint(`  modèle actuel : ${current}`);
       return {};
     }
     try {
       const id = (await resolve(spec)).id;
       meta.model = id;
-      console.log(`  ${OK} modèle : ${id}`);
+      chatPrint(`  ${OK} modèle : ${id}`);
       return { model: id };
     } catch (e) {
-      console.log(`  ${KO} ${e.message}`);
+      chatPrint(`  ${KO} ${e.message}`);
       return {};
     }
   }
@@ -416,21 +619,29 @@ async function chatTurn(session, text, current) {
   if (sm) {
     const id = sm[1].toLowerCase();
     if (!skillIndex().has(id)) {
-      console.log(`  ${KO} « /${sm[1]} » n'est ni une commande ni un skill installé. /aide pour les commandes, /add skills pour en ajouter.`);
+      chatPrint(`  ${KO} « /${sm[1]} » n'est ni une commande ni un skill installé. /aide pour les commandes, /add skills pour en ajouter.`);
       return {};
     }
     text = `@${id} ${sm[2] || 'Applique ce skill à ma demande.'}`;
   }
+  const expanded = expandMentions(text, meta.workdir || process.cwd());
+  text = expanded.text;
   const msg = userMessage(text);
-  if (msg.skills) console.log(color.dim(`  skills chargés : ${msg.skills.join(', ')}`));
+  if (expanded.files.length) chatPrint(color.muted(`Fichiers ajoutés : ${expanded.files.join(', ')}`));
+  for (const id of msg.skills || []) {
+    console.log(toolCall('Skill', id));
+    console.log(toolResult(skillIndex().get(id)?.description || 'Skill sélectionné'));
+  }
   meta.messages.push(msg);
+  if (meta.title === 'chat') meta.title = text.replace(/\s+/g, ' ').trim().slice(0, 60) || 'chat';
   try {
-    const r = await showAnswer((onToken) => callModel(current, meta.messages, { cwd: session.dir, onToken }));
-    console.log(color.muted(`  ${r.id} · ${fmtMs(r.ms)}\n`));
+    const system = [SYSTEM, meta.projectMemory, meta.mode === 'plan' ? PLAN_SYSTEM_PROMPT : ''].filter(Boolean).join('\n\n');
+    const r = await showAnswer((onToken, signal) => callModel(current, meta.messages, { cwd: session.dir, onToken, signal, system }), activeRl?.terminal);
+    chatPrint(color.muted(`  ${r.id} · ${fmtMs(r.ms)}\n`));
     meta.messages.push({ role: 'assistant', content: r.text, model: r.id });
   } catch (e) {
     meta.messages.pop();
-    console.log(`  ${KO} ${color.err(stripAnsi(e.message).split('\n').slice(0, 5).join('\n  '))}\n`);
+    chatPrint(`  ${KO} ${color.err(stripAnsi(e.message).split('\n').slice(0, 5).join('\n  '))}\n`);
   }
   saveSession(session);
   return {};
@@ -438,24 +649,36 @@ async function chatTurn(session, text, current) {
 
 async function chatLoop(session, startModel) {
   let current = startModel;
-  const { meta } = session;
-  console.log(banner({ version: VERSION, model: current, cwd: session.dir, hint: '/aide pour les commandes · Ctrl+C pour quitter' }));
+  let meta = session.meta;
+  console.log(banner({ version: VERSION, model: current, cwd: meta.workdir || process.cwd() }));
   console.log();
   const rl = readline.createInterface({
     input: process.stdin,
     output: process.stdout,
-    terminal: Boolean(process.stdin.isTTY),
+    terminal: Boolean(process.stdin.isTTY && process.stdout.isTTY),
     history: loadPromptHistory(),
     completer: chatCompleter,
   });
   activeRl = rl;
-  // La couleur de l'invite est relue à chaque fois : /theme la change en direct
-  const setPrompt = () => rl.setPrompt(color.accent(glyph().prompt) + ' ');
-  setPrompt();
+  const prompt = chatPrompt(rl,
+    () => ({
+      model: current, dir: meta.workdir || process.cwd(),
+      permission: `${meta.mode === 'plan' ? 'plan' : meta.mode === 'auto-accept' ? 'auto' : current.startsWith('codex/') ? 'lecture seule' : ['claude', 'oc'].includes(current.split('/')[0]) ? 'droits du CLI' : 'sans outils'} · ~${estimateTokens(meta.messages || [])} tok`,
+    }),
+    (line, limit) => chatCompleter(line)[0].slice(0, limit).map(cmd => [cmd, CHAT_HELP[cmd] || skillIndex().get(cmd.slice(1))?.description || 'Skill installé']),
+  );
   const queue = [];
   let closed = false;
   let wake = null;
+  const cyclePermissionMode = (_, key) => {
+    if (key?.name !== 'tab' || !key.shift) return;
+    meta.mode = cycleMode(meta.mode || 'normal');
+    chatPrint(`Mode : ${meta.mode}`);
+    showPrompt();
+  };
+  process.stdin.on('keypress', cyclePermissionMode);
   rl.on('line', (l) => {
+    if (confirmingInput) return;
     savePromptLine(l);
     queue.push(l);
     wake?.();
@@ -466,9 +689,7 @@ async function chatLoop(session, startModel) {
   });
   const showPrompt = () => {
     if (closed) return;
-    setPrompt();
-    console.log(rule(current));
-    rl.prompt();
+    prompt();
   };
   showPrompt();
 
@@ -478,28 +699,42 @@ async function chatLoop(session, startModel) {
     const text = queue.shift().trim();
     if (text === '/exit' || text === '/quit') break;
     if (text) {
-      const out = await chatTurn(session, text, current);
-      if (out.model) current = out.model;
+      try {
+        const out = await chatTurn(session, text, current);
+        if (out.session) {
+          session = out.session;
+          meta = session.meta;
+        }
+        if (out.model) current = out.model;
+        if (out.exit) break;
+      } catch (e) {
+        chatPrint(`  ${KO} ${color.err(stripAnsi(e.message).split('\n').slice(0, 5).join('\n  '))}\n`);
+      }
     }
     showPrompt();
   }
   rl.close();
+  process.stdin.off('keypress', cyclePermissionMode);
+  activeRl = null;
   saveSession(session);
 }
 async function cmdChat(args) {
   const model = (await resolve(args.flags.model || (await defaultModel()))).id;
   const session = createSession({ title: args._.join(' ') || 'chat', model });
+  session.meta.workdir = path.resolve(args.flags.dir || process.cwd());
+  saveSession(session);
   await chatLoop(session, model);
 }
 
 async function cmdResume(args) {
-  const all = listSessions().filter((s) => s.meta.messages?.length || s.meta.title);
+  const all = listSessions().filter((s) => s.meta.messages?.length);
   const want = args._[0];
-  const found = want ? all.find((s) => s.name.includes(want)) : all[0];
+  const found = want ? all.find((s) => s.name.toLowerCase().includes(want.toLowerCase()) || s.meta.title?.toLowerCase().includes(want.toLowerCase())) : all[0];
   if (!found) throw new Error('Aucune session trouvée. Voir : hub-cli sessions');
   const session = loadSession(found.dir);
+  session.meta.messages ||= [];
   const model = session.meta.model || (await defaultModel());
-  console.log(color.dim(`Reprise de ${found.name} (${session.meta.messages.length} messages)`));
+  console.log(color.dim(`Reprise de ${session.meta.title || found.name} (${session.meta.messages.length} messages)`));
   await chatLoop(session, model);
 }
 
@@ -509,9 +744,20 @@ function makeConfirm() {
   return async (tool, summary) => {
     if (always) return true;
     if (!process.stdin.isTTY) return false;
-    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-    const ans = await new Promise((res) => rl.question(`  ${color.warn('?')} Autoriser ${color.bold(color.text(tool))} ${color.muted(String(summary).slice(0, 100))} ${color.muted('[o]ui / [N]on / [t]out')} `, res));
-    rl.close();
+    const question = `  ${color.warn('?')} Autoriser ${color.bold(color.text(tool))} ${color.muted(String(summary).slice(0, 100))} ${color.muted('[o]ui / [N]on / [t]out')} `;
+    let ans;
+    if (activeRl?.terminal) {
+      confirmingInput = true;
+      try {
+        ans = await new Promise((res) => activeRl.question(question, res));
+      } finally {
+        confirmingInput = false;
+      }
+    } else {
+      const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+      ans = await new Promise((res) => rl.question(question, res));
+      rl.close();
+    }
     if (/^t/i.test(ans.trim())) always = true;
     return /^(o|y|t)/i.test(ans.trim());
   };
@@ -579,7 +825,7 @@ function cmdHistory(args) {
   }
   if (!rows.length) return console.log(color.dim(term ? `  Rien trouvé pour « ${term} ».` : '  Aucune session pour l\'instant.'));
   for (const { s, firstUser, msgs } of rows.slice(0, args.flags.all ? 1000 : 25)) {
-    console.log(`  ${color.cyan(pad(s.name.slice(0, 16), 17))}${pad(color.dim(s.meta.kind === 'run' ? 'agent' : 'chat'), 14)}${pad(color.dim(s.meta.model || '?'), 34)}${firstUser}`);
+    console.log(`  ${color.cyan(pad((s.meta.title || s.name).slice(0, 30), 31))}${pad(color.dim(s.meta.kind === 'run' ? 'agent' : 'chat'), 14)}${pad(color.dim(s.meta.model || '?'), 34)}${firstUser}`);
     if (term) {
       const hit = msgs.find((m) => m.content.toLowerCase().includes(term));
       if (hit) {
@@ -592,9 +838,14 @@ function cmdHistory(args) {
 }
 
 function cmdSessions() {
-  const all = listSessions().slice(0, 30);
+  const all = listSessions().filter((session) => session.meta.messages?.length).slice(0, 30);
   if (!all.length) return console.log(color.dim('  Aucune session pour l\'instant.'));
-  for (const s of all) console.log(`  ${pad(s.name, 48)} ${color.dim(`${s.meta.messages.length} msg · ${s.meta.model || '?'}`)}`);
+  for (const s of all) console.log(`  ${pad((s.meta.title || s.name).slice(0, 48), 48)} ${color.dim(`${s.meta.messages?.length || 0} msg · ${s.meta.model || '?'}`)}`);
+}
+
+async function cmdSessionsPicker(resultFile) {
+  const result = await runSessionPicker(listSessions());
+  if (resultFile && result.action === 'resume') fs.writeFileSync(resultFile, JSON.stringify(result), 'utf8');
 }
 
 // Un faux échange pour juger les couleurs d'un coup d'œil
@@ -605,8 +856,8 @@ function themePreview() {
   console.log(rule('codex/default'));
   console.log(`${color.accent(g.prompt)} ${color.text('explique-moi ce dossier')}`);
   console.log(renderMarkdown('## Résumé\nVoici ce que j\'ai trouvé :\n- le fichier **cli.js** est le point d\'entrée\n- la config est dans `mcp.json`\n\n```js\nconsole.log("bonjour");\n```\n> une citation discrète', { bullet: true }));
-  console.log(`${color.accent(g.dot)} ${color.bold('read_file')} ${color.muted('src/cli.js')}`);
-  console.log(`  ${color.muted(g.branch + ' 120 lignes lues')}`);
+  console.log(toolCall('read_file', 'src/cli.js'));
+  console.log(toolResult('120 lignes lues'));
   console.log(`${OK} réussi   ${WARN} attention   ${KO} erreur   ${color.muted('discret')}   ${chip('accent', 'badge')}`);
   console.log(color.muted(`  codex/default · 2.1 s\n`));
 }
@@ -702,9 +953,7 @@ export async function main(argv) {
   try {
     switch (cmd) {
       case undefined:
-        console.log(banner({ version: VERSION, model: await defaultModel(), cwd: process.cwd(), hint: 'hub-cli chat pour discuter · hub-cli help pour tout voir' }));
-        console.log();
-        await cmdAccounts();
+        await cmdChat(args);
         break;
       case 'accounts':
       case 'status':
@@ -730,6 +979,9 @@ export async function main(argv) {
         break;
       case 'sessions':
         cmdSessions();
+        break;
+      case 'sessions-picker':
+        await cmdSessionsPicker(args._[0]);
         break;
       case 'use':
         await cmdUse(args);

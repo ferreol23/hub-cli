@@ -2,6 +2,13 @@
 
 Une entrée par version. Les dates sont celles de la création (tout a commencé le 30/11/2026).
 
+## 0.6.0 : l’espace de travail interactif (30/11/2026)
+- `hub-cli` est la seule commande installée ; l’aide et les exemples utilisent le nom canonique.
+- Interface grise avec barre de saisie, suggestions slash et icône F pixelisée en relief.
+- `/sessions` ouvre une liste filtrable au clavier ; Entrée reprend, Échap revient. Le pied de liste affiche une estimation de contexte sans inventer la taille de fenêtre.
+- Modes `/plan`, confirmations et sous-agents ; dossier du projet conservé séparément du dossier de session.
+- Suite de tests exécutable avec `npm test`.
+
 ## 0.5.0 : la bibliothèque de skills (30/11/2026)
 - **Catalogue de 9 619 skills uniques** classés en 15 groupes (SEO, marketing, design, vidéo, code, DevOps, données, sécurité, documents, écriture, business, science, mobile & jeux, agents, autres), tirés de **44 dépôts GitHub vérifiés** : officiels (Anthropic, OpenAI, Microsoft, Stripe, Cloudflare, Hugging Face…), curatés et méga-collections. 21 374 fichiers lus, 11 755 doublons fusionnés.
 - `hub skills catalog sync` (clones partiels : seuls les `SKILL.md`, ~3 min), `catalog` (statistiques par groupe), `catalog sources`, `catalog add-source owner/repo`, `catalog reindex`.

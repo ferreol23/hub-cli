@@ -52,17 +52,25 @@ export function saveSession(session) {
   fs.writeFileSync(path.join(dir, 'transcript.md'), lines.join('\n'), 'utf8');
 }
 
+export function sortSessions(sessions) {
+  return [...sessions].sort((a, b) => {
+    const updatedA = Date.parse(a.meta.updated || a.meta.created || '') || 0;
+    const updatedB = Date.parse(b.meta.updated || b.meta.created || '') || 0;
+    return updatedB - updatedA || b.name.localeCompare(a.name);
+  });
+}
+
 export function listSessions() {
   if (!fs.existsSync(SESSIONS_DIR)) return [];
-  return fs
+  const sessions = fs
     .readdirSync(SESSIONS_DIR)
     .map((name) => {
       const dir = path.join(SESSIONS_DIR, name);
       const meta = readJson(path.join(dir, 'session.json'), null);
       return meta ? { name, dir, meta } : null;
     })
-    .filter(Boolean)
-    .sort((a, b) => (a.name < b.name ? 1 : -1));
+    .filter(Boolean);
+  return sortSessions(sessions);
 }
 
 // Dossier vide pour les questions rapides : l'agent ne lit pas le Brain

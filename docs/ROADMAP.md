@@ -2,12 +2,12 @@
 
 - [x] Étape 0 : squelette, `models`, `accounts`, `login`, stockage des clés
 - [x] Étape 1 : `ask`, `chat`, `sessions`, `resume`, dossier par session
-- [x] Étape 2 : `hub run "tâche" -m codex` (déléguer une vraie tâche à un agent, avec outils)
+- [x] Étape 2 : `hub-cli run "tâche" -m codex` (déléguer une vraie tâche à un agent, avec outils)
 - [ ] Étape 3 : `compare` avec temps de réponse et coût estimé
 - [ ] Étape 4 : `hub img`, `hub video`, `hub audio` (Higgsfield, ElevenLabs) avec le prix d'abord
 - [ ] Étape 5 : alias de modèles, historique, confort
 - [ ] Ferreol : régler l'abonnement Claude (paiement en retard) ; reconnecter Claude avant le 05-08/12 (`claude auth login`)
-- [ ] Ferreol : créer une clé Gemini gratuite (Google AI Studio) si il veut Google, puis `hub login google`
+- [ ] Ferreol : créer une clé Gemini gratuite (Google AI Studio) si il veut Google, puis `hub-cli login google`
 
 ## Ajouté le 30/11/2026
 - [x] `hub-cli run` (agents), `history`, `skills` (+ `sync` vers OpenCode), `mcp`, code mode, économies de tokens
@@ -24,14 +24,21 @@
 
 ## Prochain chantier (demandé le 30/11/2026) : la grande bibliothèque de skills
 - [x] Chercher les plus grandes bibliothèques de skills : 44 dépôts vérifiés, 9 619 skills uniques
-- [x] Catalogue local classé par groupes, mis à jour par `hub skills catalog sync`
-- [x] `/add skills` et `hub skills browse` : parcourir par groupe, cocher, installer
+- [x] Catalogue local classé par groupes, mis à jour par `hub-cli skills catalog sync`
+- [x] `/add skills` et `hub-cli skills browse` : parcourir par groupe, cocher, installer
 - [x] Un slash par skill : `/<nom-du-skill>` dans le chat, avec complétion par Tab
-- [x] Skills perso ou achetés : `hub skills add <dossier|zip|lien|owner/repo>`, `hub skills new`, outils `skill_search` / `skill_install` pour l'agent
+- [x] Skills perso ou achetés : `hub-cli skills add <dossier|zip|lien|owner/repo>`, `hub-cli skills new`, outils `skill_search` / `skill_install` pour l'agent
 - [x] Contrôle de sécurité avant installation
 - [x] Mode « slash seulement » par défaut pour ne pas gonfler les tokens
-- [ ] Mise à jour des skills installés (`hub skills update`) : comparer le SHA enregistré avec celui du dépôt
+- [ ] Mise à jour des skills installés (`hub-cli skills update`) : comparer le SHA enregistré avec celui du dépôt
 - [ ] Test du navigateur `/add skills` dans un vrai terminal par Ferreol (la logique est testée avec de fausses touches, pas l'affichage réel)
 - [ ] Le navigateur dans le chat : relance un processus (`/add skills`) ; vérifier le retour au chat sous Windows Terminal
-- [ ] Plus de sources : ajouter des dépôts avec `hub skills catalog add-source owner/repo`
+- [ ] Plus de sources : ajouter des dépôts avec `hub-cli skills catalog add-source owner/repo`
 - [ ] Plus de fonctions façon Claude Code : commandes slash perso (`~\.claude\commands`), `@fichier`, `!commande`, `/compact`, `/status`, `/cost`, `/init`, sous-agents, mode plan
+
+## Interface et OpenCode (30/11/2026)
+- [x] App interactive `hub-cli`, thème gris, barre de saisie et F pixelisé en relief
+- [x] Sélecteur de sessions filtrable au clavier ; reprise et estimation de contexte sans fenêtre inventée
+- [x] 94 skills compatibles déjà partagés dans OpenCode (`skills sync` : tous présents, chemin déclaré)
+- [ ] Vérifier le rendu et les raccourcis dans Windows Terminal
+- [ ] Examiner des plugins conçus pour OpenCode ; les plugins Claude ne sont pas importables tels quels

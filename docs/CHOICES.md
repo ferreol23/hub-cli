@@ -1,5 +1,9 @@
 # Choix de hub-cli
 
+## 2026-11-30 : une seule commande publique
+- **Choix** : `hub-cli` est la seule commande installée ; l'ancien alias `hub` est retiré.
+- **Raison** : Ferreol veut une entrée unique qui ouvre l'application interactive.
+
 ## 2026-11-30 : passer par les CLI officielles, pas par les jetons du compte
 - **Choix** : pour utiliser ses abonnements (Claude, ChatGPT), hub-cli lance les CLI officielles (`claude -p`, `codex exec`, `opencode run`), déjà connectées à son compte.
 - **Raison** : un abonnement ne donne pas de clé API. Copier les jetons de connexion d'une CLI pour les rejouer ailleurs est contraire aux conditions d'Anthropic et d'OpenAI, et peut faire bloquer le compte.

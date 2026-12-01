@@ -1,4 +1,5 @@
-import { color, theme, gradient } from './theme.js';
+import { color, theme } from './theme.js';
+import { clip, cols } from './layout.js';
 
 const FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 const ASCII_FRAMES = ['|', '/', '-', '\\'];
@@ -10,7 +11,7 @@ process.on('exit', () => {
 });
 
 // Indicateur d'attente sur la sortie d'erreur (n'abîme pas ce qu'on redirige vers un fichier)
-export function startSpinner(label) {
+export function startSpinner(label, { interruptible = false } = {}) {
   if (!process.stderr.isTTY || process.env.HUB_NO_SPINNER) return { stop() {}, update() {} };
   const frames = theme.ascii ? ASCII_FRAMES : FRAMES;
   const t0 = Date.now();
@@ -21,15 +22,19 @@ export function startSpinner(label) {
   const draw = () => {
     const s = Math.floor((Date.now() - t0) / 1000);
     const verb = text || VERBS[Math.floor(s / 3) % VERBS.length];
-    process.stderr.write(`\r\x1b[2K  ${color.accent(frames[i++ % frames.length])} ${gradient(verb + '…')} ${color.muted(`(${s} s)`)}`);
+    const hint = interruptible ? ' · esc pour interrompre' : '';
+    process.stderr.write('\r\x1b[2K' + color.muted(clip(`${frames[i++ % frames.length]} ${verb} · ${s} s${hint}`, cols())));
   };
   draw();
   const timer = setInterval(draw, 90);
+  let stopped = false;
   return {
     update(t) {
       text = t;
     },
     stop() {
+      if (stopped) return;
+      stopped = true;
       clearInterval(timer);
       process.stderr.write('\r\x1b[2K\x1b[?25h');
       cursorHidden = false;

@@ -135,7 +135,7 @@ export const codex = {
     const out = stripAnsi(r.stdout + r.stderr).trim();
     return /logged in/i.test(out)
       ? { ok: true, detail: out.split('\n')[0] }
-      : { ok: false, detail: 'non connecté (hub login codex)' };
+      : { ok: false, detail: 'non connecté (hub-cli login codex)' };
   },
   async models() {
     let cfg = '';
@@ -194,7 +194,7 @@ export const claude = {
     const r = await run(bin, ['auth', 'status'], { timeoutMs: 30000 });
     try {
       const j = JSON.parse(r.stdout);
-      if (!j.loggedIn) return { ok: false, detail: 'non connecté (hub login claude)' };
+      if (!j.loggedIn) return { ok: false, detail: 'non connecté (hub-cli login claude)' };
       const exp = j.loginExpiresAt ? ` · connexion jusqu'au ${j.loginExpiresAt.slice(0, 10)}` : '';
       return { ok: true, detail: `${j.email || 'connecté'}${exp}` };
     } catch {
@@ -241,7 +241,7 @@ export const higgsfield = {
     if (!which('higgsfield')) return { ok: false, detail: 'non installé' };
     const r = await run('powershell.exe', ['-NoProfile', '-Command', 'higgsfield account status'], { timeoutMs: 30000 });
     const out = stripAnsi(r.stdout).trim();
-    return r.code === 0 && out ? { ok: true, detail: out.split('\n')[0] } : { ok: false, detail: 'non connecté (hub login higgsfield)' };
+    return r.code === 0 && out ? { ok: true, detail: out.split('\n')[0] } : { ok: false, detail: 'non connecté (hub-cli login higgsfield)' };
   },
   async models() {
     return [];

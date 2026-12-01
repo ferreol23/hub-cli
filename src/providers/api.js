@@ -79,7 +79,7 @@ function openaiCompat({ id, label, base, keyed = true, filter, listPath = '/mode
     kind: 'api',
     auth: 'clé API',
     async status() {
-      if (keyed && !getKey(id)) return { ok: false, detail: `clé manquante (hub login ${id})` };
+      if (keyed && !getKey(id)) return { ok: false, detail: `clé manquante (hub-cli login ${id})` };
       try {
         const m = await this.models();
         return m.length ? { ok: true, detail: `clé valide · ${m.length} modèles` } : { ok: false, detail: 'aucun modèle' };
@@ -98,15 +98,16 @@ function openaiCompat({ id, label, base, keyed = true, filter, listPath = '/mode
       return ids.sort().map((mid) => ({ id: mid, note: '' }));
     },
     tools: true,
-    async chat(model, msgs, { tools = [], system, base: baseOverride } = {}) {
+    async chat(model, msgs, { tools = [], system, base: baseOverride, signal } = {}) {
       const key = getKey(id);
-      if (keyed && !key) throw new Error(`clé ${id} manquante : hub login ${id}`);
+      if (keyed && !key) throw new Error(`clé ${id} manquante : hub-cli login ${id}`);
       const body = { model, messages: agentToOpenAI(msgs, system) };
       if (tools.length) body.tools = tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } }));
       const res = await fetch((baseOverride || base) + '/chat/completions', {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
         body: JSON.stringify(body),
+        signal,
       });
       await failOn(res);
       const msg = (await res.json()).choices?.[0]?.message || {};
@@ -121,14 +122,15 @@ function openaiCompat({ id, label, base, keyed = true, filter, listPath = '/mode
       });
       return { text: (msg.content || '').trim(), toolCalls };
     },
-    async ask(model, messages, { onToken, system } = {}) {
+    async ask(model, messages, { onToken, system, signal } = {}) {
       const key = getKey(id);
-      if (keyed && !key) throw new Error(`clé ${id} manquante : hub login ${id}`);
+      if (keyed && !key) throw new Error(`clé ${id} manquante : hub-cli login ${id}`);
       const msgs = system ? [{ role: 'system', content: system }, ...toOpenAI(messages)] : toOpenAI(messages);
       const res = await fetch(base + '/chat/completions', {
         method: 'POST',
         headers: { 'content-type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
         body: JSON.stringify({ model, messages: msgs, stream: true }),
+        signal,
       });
       await failOn(res);
       let text = '';
@@ -161,7 +163,7 @@ export const openrouter = openaiCompat({
 });
 // OpenRouter liste ses modèles sans clé, mais l'appel en demande une
 openrouter.status = async function status() {
-  if (!getKey('openrouter')) return { ok: false, detail: 'clé manquante (hub login openrouter)' };
+  if (!getKey('openrouter')) return { ok: false, detail: 'clé manquante (hub-cli login openrouter)' };
   return { ok: true, detail: 'clé présente' };
 };
 openrouter.models = ((orig) =>
@@ -176,7 +178,7 @@ export const anthropic = {
   kind: 'api',
   auth: 'clé API',
   async status() {
-    if (!getKey('anthropic')) return { ok: false, detail: 'clé manquante (hub login anthropic)' };
+    if (!getKey('anthropic')) return { ok: false, detail: 'clé manquante (hub-cli login anthropic)' };
     try {
       const m = await this.models();
       return { ok: true, detail: `clé valide · ${m.length} modèles` };
@@ -194,9 +196,9 @@ export const anthropic = {
     return ((await res.json()).data || []).map((m) => ({ id: m.id, note: m.display_name || '' }));
   },
   tools: true,
-  async chat(model, msgs, { tools = [], system } = {}) {
+  async chat(model, msgs, { tools = [], system, signal } = {}) {
     const key = getKey('anthropic');
-    if (!key) throw new Error('clé anthropic manquante : hub login anthropic');
+    if (!key) throw new Error('clé anthropic manquante : hub-cli login anthropic');
     const body = { model, max_tokens: 8192, messages: agentToAnthropic(msgs) };
     // Cache de prompt : le système et les outils (identiques à chaque tour) sont facturés ~10 fois moins après le 1er tour
     if (system) body.system = [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }];
@@ -208,6 +210,7 @@ export const anthropic = {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
       body: JSON.stringify(body),
+      signal,
     });
     await failOn(res);
     const blocks = (await res.json()).content || [];
@@ -216,15 +219,16 @@ export const anthropic = {
       toolCalls: blocks.filter((b) => b.type === 'tool_use').map((b) => ({ id: b.id, name: b.name, args: b.input || {} })),
     };
   },
-  async ask(model, messages, { onToken, system } = {}) {
+  async ask(model, messages, { onToken, system, signal } = {}) {
     const key = getKey('anthropic');
-    if (!key) throw new Error('clé anthropic manquante : hub login anthropic');
+    if (!key) throw new Error('clé anthropic manquante : hub-cli login anthropic');
     const body = { model, max_tokens: 4096, stream: true, messages: toOpenAI(messages) };
     if (system) body.system = system;
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
       body: JSON.stringify(body),
+      signal,
     });
     await failOn(res);
     let text = '';
@@ -247,7 +251,7 @@ export const google = {
   kind: 'api',
   auth: 'clé API',
   async status() {
-    if (!getKey('google')) return { ok: false, detail: 'clé manquante (hub login google)' };
+    if (!getKey('google')) return { ok: false, detail: 'clé manquante (hub-cli login google)' };
     try {
       const m = await this.models();
       return { ok: true, detail: `clé valide · ${m.length} modèles` };
@@ -266,16 +270,16 @@ export const google = {
       .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
       .map((m) => ({ id: m.name.replace(/^models\//, ''), note: m.displayName || '' }));
   },
-  async ask(model, messages, { onToken, system } = {}) {
+  async ask(model, messages, { onToken, system, signal } = {}) {
     const key = getKey('google');
-    if (!key) throw new Error('clé google manquante : hub login google');
+    if (!key) throw new Error('clé google manquante : hub-cli login google');
     const body = {
       contents: messages.map((m) => ({ role: m.role === 'user' ? 'user' : 'model', parts: [{ text: m.content }] })),
     };
     if (system) body.systemInstruction = { parts: [{ text: system }] };
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`,
-      { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body) },
+      { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body), signal },
     );
     await failOn(res);
     let text = '';

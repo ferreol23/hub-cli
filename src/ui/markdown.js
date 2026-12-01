@@ -1,5 +1,6 @@
 import { color } from './theme.js';
-import { glyph, cols } from './layout.js';
+import { glyph, cols, wrap, wrapWords } from './layout.js';
+import { stripVTControlCharacters } from 'node:util';
 
 function inline(s) {
   const codes = [];
@@ -37,7 +38,7 @@ export class MdStream {
     if (this.inCode) this.closeCode();
   }
   emit(s) {
-    this.out(s + '\n');
+    this.out(wrapWords(s, cols()).join('\n') + '\n');
   }
   lead() {
     if (!this.started && this.bullet) {
@@ -52,15 +53,18 @@ export class MdStream {
     this.emit('  ' + color.muted(glyph().bl + glyph().h.repeat(3)));
   }
   line(l) {
+    l = stripVTControlCharacters(l).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
     const g = glyph();
     const fence = l.match(/^\s*```\s*([\w+#.-]*)/);
     if (fence) {
       if (this.inCode) return this.closeCode();
       this.inCode = true;
-      this.lead();
-      return this.emit('  ' + color.muted(g.tl + g.h) + (fence[1] ? ' ' + color.accent(fence[1]) : ''));
+      return this.emit(this.lead() + color.muted(g.tl + g.h) + (fence[1] ? ' ' + color.accent(fence[1]) : ''));
     }
-    if (this.inCode) return this.emit('  ' + color.muted(g.v) + ' ' + color.accent2(l));
+    if (this.inCode) {
+      for (const part of wrap(l, cols() - 4)) this.emit('  ' + color.border(g.v) + ' ' + color.muted(part));
+      return;
+    }
     if (!l.trim()) return this.emit('');
 
     const h = l.match(/^(#{1,6})\s+(.*)$/);
@@ -68,7 +72,7 @@ export class MdStream {
       const text = inline(h[2]);
       return this.emit(this.lead() + (h[1].length <= 2 ? color.bold(color.accent(h[2])) : color.bold(color.text(text))));
     }
-    if (/^\s*([-*_])\1{2,}\s*$/.test(l)) return this.emit('  ' + color.muted(g.h.repeat(Math.min(cols() - 4, 60))));
+    if (/^\s*([-*_])\1{2,}\s*$/.test(l)) return this.emit(this.lead() + color.muted(g.h.repeat(Math.max(0, Math.min(cols() - 4, 60)))));
     const li = l.match(/^(\s*)([-*+])\s+(.*)$/);
     if (li) return this.emit(this.prefixFor() + li[1] + color.accent(g.bullet) + ' ' + inline(li[3]));
     const ol = l.match(/^(\s*)(\d+)[.)]\s+(.*)$/);

@@ -17,22 +17,23 @@ export const ROLES = {
 };
 
 export const THEMES = {
-  claude: { accent: '#D97757', accent2: '#E8A87C', ok: '#8FBF7F', warn: '#E5B567', err: '#E26D5C', muted: '#8B8378', text: '#F0EBE3' },
-  grok: { accent: '#FFFFFF', accent2: '#9AA4B2', ok: '#7EE787', warn: '#F2CC60', err: '#FF7B72', muted: '#6E7681', text: '#E6EDF3' },
-  violet: { accent: '#A78BFA', accent2: '#F472B6', ok: '#4ADE80', warn: '#FBBF24', err: '#F87171', muted: '#7C7F93', text: '#EDEDF5' },
-  ocean: { accent: '#4CC9F0', accent2: '#4895EF', ok: '#56E39F', warn: '#FFD166', err: '#EF476F', muted: '#6C7A89', text: '#E8F1F2' },
-  sunset: { accent: '#FF7E5F', accent2: '#FEB47B', ok: '#9BE564', warn: '#FFD166', err: '#FF4D6D', muted: '#9A7B6F', text: '#FFF1E6' },
-  rose: { accent: '#FF6FB5', accent2: '#C77DFF', ok: '#7BE0AD', warn: '#FFC971', err: '#FF5A7A', muted: '#9C7A94', text: '#FFEAF4' },
-  matrix: { accent: '#00FF41', accent2: '#2BD65B', ok: '#00FF41', warn: '#C5E800', err: '#FF3B3B', muted: '#3C6E47', text: '#B8F5B8' },
+  gris: { accent: '#D1D5DB', accent2: '#9CA3AF', ok: '#E5E7EB', warn: '#CFB878', err: '#D58585', muted: '#9CA3AF', text: '#D1D5DB' },
+  claude: { accent: '#D97757', accent2: '#E8A87C', ok: '#D1D5DB', warn: '#E5B567', err: '#E26D5C', muted: '#8B8378', text: '#F0EBE3' },
+  grok: { accent: '#FFFFFF', accent2: '#9AA4B2', ok: '#D1D5DB', warn: '#F2CC60', err: '#FF7B72', muted: '#6E7681', text: '#E6EDF3' },
+  violet: { accent: '#A78BFA', accent2: '#F472B6', ok: '#D1D5DB', warn: '#FBBF24', err: '#F87171', muted: '#7C7F93', text: '#EDEDF5' },
+  ocean: { accent: '#4CC9F0', accent2: '#4895EF', ok: '#D1D5DB', warn: '#FFD166', err: '#EF476F', muted: '#6C7A89', text: '#E8F1F2' },
+  sunset: { accent: '#FF7E5F', accent2: '#FEB47B', ok: '#D1D5DB', warn: '#FFD166', err: '#FF4D6D', muted: '#9A7B6F', text: '#FFF1E6' },
+  rose: { accent: '#FF6FB5', accent2: '#C77DFF', ok: '#D1D5DB', warn: '#FFC971', err: '#FF5A7A', muted: '#9C7A94', text: '#FFEAF4' },
+  matrix: { accent: '#F4F4F5', accent2: '#A1A1AA', ok: '#D1D5DB', warn: '#D4BF81', err: '#D58585', muted: '#71717A', text: '#D4D4D8' },
   mono: { accent: '#D0D0D0', accent2: '#8A8A8A', ok: '#B0B0B0', warn: '#B0B0B0', err: '#E0E0E0', muted: '#707070', text: '#E8E8E8' },
 };
 
-export const DEFAULT_THEME = 'claude';
+export const DEFAULT_THEME = 'gris';
 
 // Noms de couleurs acceptés en plus des codes #rrggbb
 const NAMES = {
-  rouge: '#EF4444', red: '#EF4444', orange: '#F97316', jaune: '#FACC15', yellow: '#FACC15', vert: '#22C55E', green: '#22C55E', lime: '#A3E635',
-  turquoise: '#14B8A6', cyan: '#22D3EE', bleu: '#3B82F6', blue: '#3B82F6', marine: '#1D4ED8', violet: '#8B5CF6', purple: '#8B5CF6', mauve: '#C084FC',
+  rouge: '#EF4444', red: '#EF4444', orange: '#F97316', jaune: '#FACC15', yellow: '#FACC15',
+  cyan: '#22D3EE', bleu: '#3B82F6', blue: '#3B82F6', marine: '#1D4ED8', violet: '#8B5CF6', purple: '#8B5CF6', mauve: '#C084FC',
   rose: '#EC4899', pink: '#EC4899', marron: '#A16207', brown: '#A16207', blanc: '#FFFFFF', white: '#FFFFFF', gris: '#9CA3AF', gray: '#9CA3AF', noir: '#111111', black: '#111111', or: '#FBBF24', gold: '#FBBF24',
 };
 
@@ -106,7 +107,7 @@ export function resetTheme() {
   state.name = DEFAULT_THEME;
   state.overrides = {};
   recompute();
-  writeConfig({ theme: undefined, colors: undefined });
+  writeConfig({ theme: DEFAULT_THEME, colors: undefined });
 }
 
 export function setAscii(on) {
@@ -134,6 +135,7 @@ const paint = (role) => (s) => (state.level ? `\x1b[${fgCode(state.colors[role])
 const style = (on, off) => (s) => (state.level ? `\x1b[${on}m${s}\x1b[${off}m` : String(s));
 
 export const color = {
+  border: (s) => state.level ? `\x1b[${fgCode('#3F3F46')}m${s}\x1b[39m` : String(s),
   accent: paint('accent'),
   accent2: paint('accent2'),
   ok: paint('ok'),
@@ -159,7 +161,7 @@ export function chip(role, s) {
 
 // Dégradé de gauche à droite entre deux couleurs (rôles ou #hex)
 export function gradient(text, from = 'accent', to = 'accent2') {
-  if (state.level < 3) return paint(from)(text);
+  if (state.level < 3) return state.level ? `\x1b[${fgCode(state.colors[from] || from)}m${text}\x1b[39m` : text;
   const a = rgb(state.colors[from] || from);
   const b = rgb(state.colors[to] || to);
   const chars = [...text];

@@ -1,14 +1,16 @@
 {
   "name": "hub-cli",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Un seul point d'entrée pour tous mes modèles et comptes",
   "type": "module",
   "bin": {
-    "hub-cli": "bin/hub-cli.js",
-    "hub": "bin/hub-cli.js"
+    "hub-cli": "bin/hub-cli.js"
   },
   "engines": {
     "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test"
   },
   "license": "UNLICENSED",
   "private": true
