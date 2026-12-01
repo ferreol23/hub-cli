@@ -46,6 +46,7 @@ function scroll(state) {
 export function reduce(state, key) {
   const name = key.name;
   if (key.ctrl && name === 'c') return { ...state, result: { action: 'quit' } };
+  if (key.ctrl && name === 'n') return { ...state, result: { action: 'new' } };
   if (name === 'up') return scroll({ ...state, cursor: state.cursor - 1 });
   if (name === 'down') return scroll({ ...state, cursor: state.cursor + 1 });
   if (name === 'pageup') return scroll({ ...state, cursor: state.cursor - state.pageSize });
@@ -98,7 +99,7 @@ export function render(state, { width = cols(), height = process.stdout.rows || 
   } else {
     out.push('', '');
   }
-  out.push(color.muted(clip('↑↓ naviguer · Entrée reprendre · taper pour chercher · Échap retour', Math.max(1, width - 1))));
+  out.push(color.muted(clip('↑↓ naviguer · Entrée reprendre · taper pour chercher · Ctrl+N nouvelle · Échap retour', Math.max(1, width - 1))));
   return out;
 }
 

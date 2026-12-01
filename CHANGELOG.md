@@ -5,7 +5,9 @@ Une entrée par version. Les dates sont celles de la création (tout a commencé
 ## 0.6.0 : l’espace de travail interactif (30/11/2026)
 - `hub-cli` est la seule commande installée ; l’aide et les exemples utilisent le nom canonique.
 - Interface grise avec barre de saisie, suggestions slash et icône F pixelisée en relief.
-- `/sessions` ouvre une liste filtrable au clavier ; Entrée reprend, Échap revient. Le pied de liste affiche une estimation de contexte sans inventer la taille de fenêtre.
+- L’aide en bas de la saisie explique les commandes et fichiers ; `/` affiche les suggestions au fil de la frappe.
+- `/resume` et `/sessions` ouvrent le sélecteur de conversations du projet ; Entrée reprend, Ctrl+N crée une session, Échap revient.
+- Le modèle et le dossier de travail du projet sont conservés à la reprise ; l’estimation de contexte ne prétend pas connaître la fenêtre du fournisseur.
 - Modes `/plan`, confirmations et sous-agents ; dossier du projet conservé séparément du dossier de session.
 - Suite de tests exécutable avec `npm test`.
 

@@ -31,6 +31,7 @@ test('le footer interactif affiche le statut sans exception ni dépassement', ()
   assert.doesNotThrow(draw);
   const plain = stripVTControlCharacters(rendered);
   assert.match(plain, /codex\/default · hub-cli · lecture seule/);
+  assert.match(plain, /\/ pour commandes/);
   assert.ok(plain.split(/\r?\n/).every((line) => [...line].length <= 80));
   output.destroy();
 });

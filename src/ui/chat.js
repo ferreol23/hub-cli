@@ -40,6 +40,8 @@ export function chatPrompt(rl, status, suggestions) {
         const available = width - vlen(label) - 4;
         rows.push('  ' + color.text(label) + (available > 1 ? '  ' + color.muted(clip(description, available)) : ''));
       }
+    } else if (!rl.line) {
+      rows.push(color.muted(clip('Pose ta question · / pour commandes · @ pour joindre un fichier · /resume pour reprendre', width - 2)));
     }
     const cursor = rl.getCursorPos();
     const endRow = Math.floor((vlen(rl.getPrompt()) + vlen(rl.line)) / width);

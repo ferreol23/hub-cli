@@ -38,6 +38,11 @@ test('Échap efface la recherche avant de fermer le sélecteur', () => {
   assert.deepEqual(state.result, { action: 'quit' });
 });
 
+test('Ctrl+N propose une nouvelle conversation depuis le sélecteur', () => {
+  const state = reduce(initialState(sessions), { name: 'n', ctrl: true });
+  assert.deepEqual(state.result, { action: 'new' });
+});
+
 test('le résumé indique une estimation sans inventer la fenêtre du modèle', () => {
   const lines = render(initialState(sessions), { width: 100, height: 18 });
   assert.ok(lines.every((line) => vlen(line) <= 100));

@@ -336,7 +336,7 @@ async function openLibrary() {
   chatPrint(color.muted(`  ${skillIndex().size} skills disponibles : tape / puis Tab pour les voir.`));
 }
 
-async function openSessionPicker() {
+async function openSessionPicker(workdir = process.cwd()) {
   if (!activeRl?.terminal) return { action: 'quit', reason: 'pas de terminal interactif' };
   const rl = activeRl;
   const tempDir = fs.mkdtempSync(path.join(DATA_DIR, '.session-picker-'));
@@ -344,7 +344,7 @@ async function openSessionPicker() {
   rl.pause();
   try {
     await new Promise((resolveP) => {
-      const child = spawn(process.execPath, [process.argv[1], 'sessions-picker', resultFile], { stdio: 'inherit' });
+      const child = spawn(process.execPath, [process.argv[1], 'sessions-picker', resultFile, workdir], { stdio: 'inherit' });
       child.on('close', resolveP);
       child.on('error', resolveP);
     });
@@ -375,10 +375,11 @@ const CHAT_HELP = {
   '/mcp': 'Gérer les serveurs MCP',
   '/model': 'Changer de modèle',
   '/models': 'Lister les modèles',
+  '/new': 'Démarrer une nouvelle conversation',
   '/plan': 'Basculer le mode plan (lecture seule)',
-  '/resume': 'Reprendre une session précédente',
+  '/resume': 'Rechercher et reprendre une session',
   '/run': 'Lancer un agent sur un dossier',
-  '/sessions': 'Lister les conversations',
+  '/sessions': 'Reprendre ou créer une conversation',
   '/skills': 'Chercher un skill installé',
   '/status': 'Voir le modèle, le dossier et la session',
   '/theme': 'Choisir un thème',
@@ -435,26 +436,47 @@ async function chatTurn(session, text, current) {
     return {};
   }
   if (command === 'resume') {
-    const query = tail.toLowerCase();
-    const found = listSessions()
-      .filter((item) => item.dir !== session.dir && item.meta.messages?.length)
-      .find((item) => !query || item.name.toLowerCase().includes(query) || item.meta.title?.toLowerCase().includes(query));
-    if (!found) {
-      chatPrint('Aucune session correspondante.');
+    if (!activeRl?.terminal) {
+      cmdSessions();
       return {};
     }
-    const resumed = loadSession(found.dir);
-    resumed.meta.messages ||= [];
-    chatPrint(`Session reprise : ${found.meta.title || found.name}`);
-    return { session: resumed, model: resumed.meta.model || current };
-  }
-  if (command === 'sessions') {
-    const picked = await openSessionPicker();
+    const picked = await openSessionPicker(meta.workdir || process.cwd());
     if (picked.action === 'resume') {
       const resumed = loadSession(picked.dir);
       resumed.meta.messages ||= [];
       chatPrint(`Session reprise : ${resumed.meta.title || path.basename(resumed.dir)}`);
       return { session: resumed, model: resumed.meta.model || current };
+    }
+    if (picked.action === 'new') {
+      const next = createSession({ title: 'chat', model: current });
+      next.meta.workdir = meta.workdir || process.cwd();
+      saveSession(next);
+      chatPrint('Nouvelle conversation.');
+      return { session: next };
+    }
+    return {};
+  }
+  if (command === 'new') {
+    const next = createSession({ title: tail || 'chat', model: current });
+    next.meta.workdir = meta.workdir || process.cwd();
+    saveSession(next);
+    chatPrint('Nouvelle conversation.');
+    return { session: next };
+  }
+  if (command === 'sessions') {
+    const picked = await openSessionPicker(meta.workdir || process.cwd());
+    if (picked.action === 'resume') {
+      const resumed = loadSession(picked.dir);
+      resumed.meta.messages ||= [];
+      chatPrint(`Session reprise : ${resumed.meta.title || path.basename(resumed.dir)}`);
+      return { session: resumed, model: resumed.meta.model || current };
+    }
+    if (picked.action === 'new') {
+      const next = createSession({ title: 'chat', model: current });
+      next.meta.workdir = meta.workdir || process.cwd();
+      saveSession(next);
+      chatPrint('Nouvelle conversation.');
+      return { session: next };
     }
     if (!activeRl?.terminal) cmdSessions();
     return {};
@@ -636,7 +658,7 @@ async function chatTurn(session, text, current) {
   if (meta.title === 'chat') meta.title = text.replace(/\s+/g, ' ').trim().slice(0, 60) || 'chat';
   try {
     const system = [SYSTEM, meta.projectMemory, meta.mode === 'plan' ? PLAN_SYSTEM_PROMPT : ''].filter(Boolean).join('\n\n');
-    const r = await showAnswer((onToken, signal) => callModel(current, meta.messages, { cwd: session.dir, onToken, signal, system }), activeRl?.terminal);
+    const r = await showAnswer((onToken, signal) => callModel(current, meta.messages, { cwd: meta.workdir || process.cwd(), onToken, signal, system }), activeRl?.terminal);
     chatPrint(color.muted(`  ${r.id} · ${fmtMs(r.ms)}\n`));
     meta.messages.push({ role: 'assistant', content: r.text, model: r.id });
   } catch (e) {
@@ -843,9 +865,11 @@ function cmdSessions() {
   for (const s of all) console.log(`  ${pad((s.meta.title || s.name).slice(0, 48), 48)} ${color.dim(`${s.meta.messages?.length || 0} msg · ${s.meta.model || '?'}`)}`);
 }
 
-async function cmdSessionsPicker(resultFile) {
-  const result = await runSessionPicker(listSessions());
-  if (resultFile && result.action === 'resume') fs.writeFileSync(resultFile, JSON.stringify(result), 'utf8');
+async function cmdSessionsPicker(resultFile, workdir) {
+  const project = workdir ? path.resolve(workdir).toLowerCase() : null;
+  const sessions = listSessions().filter((item) => !project || !item.meta.workdir || path.resolve(item.meta.workdir).toLowerCase() === project);
+  const result = await runSessionPicker(sessions);
+  if (resultFile && result.action !== 'quit') fs.writeFileSync(resultFile, JSON.stringify(result), 'utf8');
 }
 
 // Un faux échange pour juger les couleurs d'un coup d'œil
@@ -981,7 +1005,7 @@ export async function main(argv) {
         cmdSessions();
         break;
       case 'sessions-picker':
-        await cmdSessionsPicker(args._[0]);
+        await cmdSessionsPicker(args._[0], args._[1]);
         break;
       case 'use':
         await cmdUse(args);

@@ -4,6 +4,11 @@
 - **Choix** : `hub-cli` est la seule commande installée ; l'ancien alias `hub` est retiré.
 - **Raison** : Ferreol veut une entrée unique qui ouvre l'application interactive.
 
+## 2026-12-01 : interface de chat, sessions façon OpenCode
+- **Choix** : garder la saisie directe et les commandes slash suggérées, dans l'esprit Claude Code ; `/resume` et `/sessions` ouvrent un sélecteur filtrable par projet, avec reprise et création de session.
+- **Raccourcis** : Entrée reprend, Ctrl+N démarre une conversation, Échap revient au chat.
+- **Raison** : éviter un écran d'accueil séparé tout en rendant les sessions faciles à retrouver et à gérer.
+
 ## 2026-11-30 : passer par les CLI officielles, pas par les jetons du compte
 - **Choix** : pour utiliser ses abonnements (Claude, ChatGPT), hub-cli lance les CLI officielles (`claude -p`, `codex exec`, `opencode run`), déjà connectées à son compte.
 - **Raison** : un abonnement ne donne pas de clé API. Copier les jetons de connexion d'une CLI pour les rejouer ailleurs est contraire aux conditions d'Anthropic et d'OpenAI, et peut faire bloquer le compte.
