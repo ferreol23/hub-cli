@@ -8,7 +8,7 @@ updated: 2026-12-02
 Sa propre CLI (commande `hub-cli`, version 0.7.0) : un seul point d'entrée pour tous ses modèles, comptes, MCP et skills. Les améliorations récentes sont décrites dans le CHANGELOG.
 
 ## Key info
-- Dépôt : `ferreol23/hub-cli` (privé), dossier de travail `C:\Users\jeffr\dev\hub-cli` (JavaScript, Node 24, zéro dépendance). Installé avec `npm link` : `hub-cli` marche dans tout PowerShell. Le Brain n'a qu'un index (`C:\brain\projects\hub-cli\ABOUT.md`).
+- Dépôt : `ferreol23/hub-cli` (public depuis le 02/12/2026, sur accord explicite de Ferreol), dossier de travail `C:\Users\jeffr\dev\hub-cli` (JavaScript, Node 24, zéro dépendance). Installé avec `npm link` : `hub-cli` marche dans tout PowerShell. Le Brain n'a qu'un index (`C:\brain\projects\hub-cli\ABOUT.md`).
 - **Comptes sans clé API** : hub-cli lance les CLI officielles déjà connectées (`codex`, `claude`, `opencode`). Il ne lit ni ne copie jamais leurs jetons (voir CHOICES).
 - **Clés API en option** (Anthropic, OpenAI, Google, xAI, OpenRouter, Brave, Tavily) : `hub-cli login <nom>`, rangées dans `%APPDATA%\hub-cli\secrets.json`, jamais dans le Brain.
 - **Agents** : `hub-cli run "tâche" -m <modèle> --dir <dossier>`. Codex, Claude et OpenCode font le travail avec leurs vrais outils. Pour les modèles en clé API, hub-cli a sa propre boucle d'agent (lire, écrire, éditer, chercher, shell, web). `--readonly` = lecture seule (testé avec OpenCode et Codex), `--yolo` = tout autorisé. Sans option : écriture avec demande de confirmation.

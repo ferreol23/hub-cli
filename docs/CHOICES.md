@@ -1,5 +1,9 @@
 # Choix de hub-cli
 
+## 2026-12-02 : publication GitHub
+- **Choix confirmé par Ferreol** : rendre `ferreol23/hub-cli` public pour permettre le téléchargement.
+- **Vérification** : visibilité `PUBLIC` retournée par GitHub et page du dépôt accessible sans authentification.
+
 ## 2026-12-02 : packs, souris et stabilité du terminal
 - **Demande de Ferreol** : une entrée par famille (Anima, Adobe, Angular…), qui installe les spécialités manquantes. `/adobe demande` laisse ensuite l’agent choisir les spécialités utiles parmi celles installées.
 - **Chargement** : descriptions et chemins proposés au modèle ; lecture des `SKILL.md` pertinents avec ses outils. Les corps de tous les skills ne sont pas injectés ensemble. Les skills individuels restent appelables.
