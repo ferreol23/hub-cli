@@ -27,6 +27,9 @@ function codexLaunch() {
   const js = firstExisting(path.join(npmGlobalDir(), 'node_modules', '@openai', 'codex', 'bin', 'codex.js'));
   if (js) return { cmd: process.execPath, pre: [js] };
   const exe = which('codex');
+  // npm shims (.cmd) cannot be spawned without a shell; use the script they point to.
+  const shimmed = exe && /\.(cmd|bat)$/i.test(exe) && firstExisting(path.join(path.dirname(exe), 'node_modules', '@openai', 'codex', 'bin', 'codex.js'));
+  if (shimmed) return { cmd: process.execPath, pre: [shimmed] };
   return exe ? { cmd: exe, pre: [] } : null;
 }
 
@@ -153,14 +156,14 @@ export const codex = {
     try {
       const data = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.codex', 'models_cache.json'), 'utf8'));
       cached = (data.models || []).filter((m) => typeof m.slug === 'string').map((m) => ({
-        id: m.slug, note: m.display_name || '',
+        id: m.slug, displayName: m.display_name || m.slug,
         contextWindow: m.context_window,
         efforts: (m.supported_reasoning_levels || []).map((level) => level.effort).filter(Boolean),
         effortDescriptions: Object.fromEntries((m.supported_reasoning_levels || []).map((level) => [level.effort, level.description])),
       }));
     } catch { /* métadonnées locales facultatives */ }
     const selected = cached.find((m) => m.id === cfg);
-    return [{ ...selected, id: 'default', note: cfg ? `modèle de ta config : ${cfg}` : 'modèle par défaut de Codex' }, ...cached];
+    return [{ ...selected, id: 'default', displayName: 'Modèle par défaut', note: cfg ? `modèle de ta config : ${cfg}` : 'modèle par défaut de Codex' }, ...cached];
   },
   async agent(model, task, { cwd, mode = 'write', onOutput } = {}) {
     const l = codexLaunch();

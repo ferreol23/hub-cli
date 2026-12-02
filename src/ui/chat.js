@@ -19,7 +19,8 @@ export function toolResult(result) {
   return shown.map((line, i) => color.muted((i ? ' '.repeat(vlen(prefix)) : prefix) + line)).join('\n');
 }
 
-export const chatPrint = (text) => console.log(wrap(text, cols()).join('\n'));
+// The viewport keeps the last column free, so printed lines never wrap twice.
+export const chatPrint = (text) => console.log(wrap(text, Math.max(1, cols() - 1)).join('\n'));
 
 export function chatPrompt(rl, status, suggestions) {
   if (rl.terminal && typeof rl._refreshLine === 'function') return createViewport(rl, status, suggestions);

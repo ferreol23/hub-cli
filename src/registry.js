@@ -2,6 +2,7 @@ import path from 'node:path';
 import { DATA_DIR, readJson, writeJson } from './util.js';
 import { codex, claude, opencode, higgsfield } from './providers/cli.js';
 import { anthropic, openai, google, xai, openrouter } from './providers/api.js';
+import { hasKey } from './secrets.js';
 
 // Ordre d'affichage : d'abord les comptes (sans clé), ensuite les clés API
 export const PROVIDERS = [codex, claude, opencode, higgsfield, anthropic, openai, google, xai, openrouter];
@@ -29,8 +30,26 @@ export async function allModels({ only } = {}) {
   return results.flat();
 }
 
+const CLAUDE_FAMILIES = ['opus', 'sonnet', 'haiku'];
+
+// Avec une clé Anthropic, les modèles Claude passent par l'API et plus par le compte Claude Code.
+// L'API liste les modèles du plus récent au plus ancien : un alias prend le plus récent de sa famille.
+async function claudeThroughKey(spec) {
+  const name = spec.startsWith('claude/') ? spec.slice('claude/'.length) : spec;
+  if (!CLAUDE_FAMILIES.includes(name)) {
+    return spec.startsWith('claude/') ? { provider: anthropic, model: name, id: `anthropic/${name}` } : null;
+  }
+  const hit = (await anthropic.models()).find((m) => m.id.includes(`-${name}-`) || m.id.endsWith(`-${name}`));
+  if (!hit) throw new Error(`Aucun modèle ${name} disponible avec ta clé Anthropic.`);
+  return { provider: anthropic, model: hit.id, id: `anthropic/${hit.id}` };
+}
+
 // "codex/default", "oc/opencode/big-pickle", ou juste "big-pickle" si c'est sans ambiguïté
 export async function resolve(spec) {
+  if (hasKey('anthropic') && (spec.startsWith('claude/') || CLAUDE_FAMILIES.includes(spec))) {
+    const viaKey = await claudeThroughKey(spec);
+    if (viaKey) return viaKey;
+  }
   const slash = spec.indexOf('/');
   if (slash > 0) {
     const p = provider(spec.slice(0, slash));

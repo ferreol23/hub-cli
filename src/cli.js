@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 import { color, OK, KO, WARN, pad, fmtMs, stripAnsi, IS_WIN, which } from './util.js';
 import { PROVIDERS, provider, allModels, resolve, defaultModel, setConfig, getConfig } from './registry.js';
 import { setKey, removeKey, promptSecret, hasKey, secretsFile } from './secrets.js';
-import { createSession, loadSession, saveSession, listSessions, scratchDir, replaySession } from './session.js';
+import { createSession, loadSession, saveSession, listSessions, scratchDir, replaySession, restoreChatMessages } from './session.js';
 
 import { scanAll, skillBlock, loadSkillBody, findMentions, sync as syncSkills, opencodeConfigPath, MANAGED_DIR } from './skills.js';
 
@@ -22,7 +22,8 @@ import { startSpinner } from './ui/spinner.js';
 import { banner } from './ui/banner.js';
 import { chatPrint, chatPrompt, toolCall, toolResult } from './ui/chat.js';
 import { runSessionPicker } from './ui/sessions.js';
-import { catalogCommand, libraryCommand } from './library/cmd.js';
+import { catalogCommand, libraryCommand, packsOf } from './library/cmd.js';
+import { loadIndex } from './library/catalog.js';
 import { isCustomCommand, expandCommand } from './features/custom-commands.js';
 import { expandMentions } from './features/mentions.js';
 import { runBang } from './features/shell-bang.js';
@@ -32,19 +33,34 @@ import { cycleMode, PLAN_SYSTEM_PROMPT } from './features/plan-mode.js';
 import { listAgents, runSubagent } from './features/subagents.js';
 import { recordUsage, usageLabel } from './features/usage.js';
 import { groupSkills } from './features/skill-groups.js';
+import { buildSkillPacks } from './features/skill-packs.js';
+import { skillPackPrompt, installedSkillPacks } from './features/skill-routing.js';
 import { choose } from './ui/choice.js';
+import { askConfirmation } from './ui/confirm.js';
 import { runToolEntry, toolEntries } from './features/tool-palette.js';
 import { supportedEfforts, effortOptions, contextLabel, changeNotice } from './features/model-options.js';
 
 const VERSION = '0.7.0';
 
 let skillCache;
+let packCache;
 function skillIndex() {
   if (!skillCache) skillCache = new Map(scanAll().skills.map((s) => [s.id, s]));
   return skillCache;
 }
 
 // Un message de l'utilisateur : garde les @skill-id cités pour charger leur contenu
+function installedPacks() {
+  const index = skillIndex();
+  if (packCache?.index !== index) packCache = { index, packs: packsForSkills([...index.values()]) };
+  return packCache.packs;
+}
+
+function packsForSkills(skills) {
+  const catalog = loadIndex();
+  return installedSkillPacks(skills, buildSkillPacks(skills), catalog ? packsOf(catalog) : []);
+}
+
 function userMessage(text) {
   const skills = findMentions(text, skillIndex());
   return skills.length ? { role: 'user', content: text, skills } : { role: 'user', content: text };
@@ -52,7 +68,11 @@ function userMessage(text) {
 
 function expand(messages) {
   const idx = skillIndex();
-  return messages.map((m) => (m.skills?.length ? { ...m, content: m.skills.map((id) => skillBlock(idx.get(id))).join('') + m.content } : m));
+  return messages.map((m) => {
+    const skills = (m.skills || []).filter((id) => idx.has(id)).map((id) => skillBlock(idx.get(id))).join('');
+    const pack = m.skillPack ? skillPackPrompt(installedPacks().find((p) => p.id === m.skillPack)) : '';
+    return skills || pack ? { ...m, content: skills + pack + '\n' + m.content } : m;
+  });
 }
 const API_IDS = ['anthropic', 'openai', 'google', 'xai', 'openrouter'];
 const SEARCH_IDS = ['brave', 'tavily'];
@@ -160,7 +180,7 @@ async function cmdModels(args) {
 
 function spawnInherit(cmd, args) {
   return new Promise((resolveP) => {
-    const child = spawn(cmd, args, { stdio: 'inherit', windowsHide: false });
+    const child = spawn(cmd, args, { stdio: 'inherit', windowsHide: true });
     child.on('error', (e) => {
       console.error(`${KO} ${e.message}`);
       resolveP(1);
@@ -332,7 +352,7 @@ const modelMetadata = new Map();
 function notice(meta, text) {
   if (!text) return;
   (meta.events ||= []).push({ text, at: new Date().toISOString(), after: meta.messages.length });
-  chatPrint(rule(`↔ ${text}`));
+  chatPrint(color.muted(`── ↔ ${text}`));
 }
 
 function applyModel(meta, id) {
@@ -345,12 +365,22 @@ function applyModel(meta, id) {
   delete meta.effort;
 }
 
-async function openChoice(title, items, current) {
+async function openChoice(title, items, current, highlighted = current) {
   if (!activeRl?.terminal) {
     chatPrint(items.map((item) => `${item.label}  ${item.detail || ''}`).join('\n'));
     return null;
   }
-  return withModal(() => choose({ title, items, current }));
+  return withModal(() => choose({ title, items, current, highlighted }));
+}
+
+// clip.exe detects UTF-16LE without a BOM (a BOM would be copied too); the text never goes through a shell.
+function copyToClipboard(text) {
+  return new Promise((resolveCopy, reject) => {
+    const child = spawn(process.platform === 'win32' ? 'clip.exe' : 'pbcopy', [], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+    child.on('error', reject);
+    child.on('close', (code) => code ? reject(new Error('Copie impossible dans le presse-papiers.')) : resolveCopy());
+    child.stdin.end(process.platform === 'win32' ? Buffer.from(text, 'utf16le') : text);
+  });
 }
 
 async function withModal(run) {
@@ -363,8 +393,8 @@ async function withModal(run) {
   } finally {
     for (const listener of listeners) process.stdin.on('keypress', listener);
     if (process.stdin.isTTY) process.stdin.setRawMode(true);
-    activeRl.resume();
     activePrompt?.resume?.();
+    activeRl.resume();
   }
 }
 
@@ -376,13 +406,13 @@ async function pickModel(current, currentEffort) {
       for (const m of await provider(id).models()) modelMetadata.set(`${id}/${m.id}`, m);
     }
     const models = [...modelMetadata.entries()].filter(([key]) => key.startsWith(id + '/'));
-    const items = models.map(([key, m]) => ({ id: key, label: m.id, detail: m.note || id }));
+    const items = models.map(([key, m]) => ({ id: key, label: m.displayName || m.id, detail: m.note || '' }));
     if (!items.some((m) => m.id === current) && current.startsWith(id + '/')) items.unshift({ id: current, label: current, detail: 'Session' });
     items.push({ id: ':provider', label: 'Autre fournisseur…', detail: 'ChatGPT, Claude, Gemini, OpenCode…' });
-    const selected = await openChoice('Modèle et effort', items, highlighted);
+    const selected = await openChoice('Modèle et effort', items, current, highlighted);
     if (!selected) return null;
     if (selected === ':provider') {
-      const other = await openChoice('Fournisseurs', PROVIDERS.filter((p) => p.ask).map((p) => ({ id: p.id, label: p.label, detail: p.auth })), id);
+      const other = await openChoice('Fournisseurs', PROVIDERS.filter((p) => p.ask && !(p.id === 'claude' && hasKey('anthropic'))).map((p) => ({ id: p.id, label: p.label, detail: p.label.toLowerCase().includes(p.auth.toLowerCase()) ? '' : p.auth })), id);
       if (other) id = other;
       continue;
     }
@@ -400,19 +430,16 @@ async function pickModel(current, currentEffort) {
 
 // La bibliothèque est une interface plein écran : on la lance dans un processus à part qui reprend le terminal,
 // puis on rend la main au chat (et on relit les skills pour que les nouveaux aient leur slash).
-async function openLibrary() {
-  const rl = activeRl;
-  activePrompt?.suspend?.();
-  rl?.pause();
-  await new Promise((resolveP) => {
-    const child = spawn(process.execPath, [process.argv[1], 'skills', 'browse'], { stdio: 'inherit' });
-    child.on('close', resolveP);
-    child.on('error', resolveP);
-  });
-  if (process.stdin.isTTY) process.stdin.setRawMode(true);
-  rl?.resume();
-  activePrompt?.resume?.();
+async function openLibrary(args = ['browse']) {
+  if (!activeRl?.terminal) { await cmdSkills(parseArgs(args)); return; }
+  const code = await withModal(() => new Promise((resolveP, reject) => {
+    const child = spawn(process.execPath, [process.argv[1], 'skills', ...args], { stdio: 'inherit', windowsHide: true });
+    child.once('close', resolveP);
+    child.once('error', reject);
+  }));
   skillCache = undefined;
+  loadIndex({ refresh: true });
+  if (code) chatPrint('La bibliothèque a rencontré une erreur. La conversation reste ouverte.');
   chatPrint(color.muted(`  ${skillIndex().size} skills disponibles : tape / puis Tab pour les voir.`));
 }
 
@@ -432,6 +459,7 @@ const CHAT_HELP = {
   '/fork': 'Essayer une autre piste dans une copie de cette conversation',
   '/find': 'Chercher du texte dans la conversation',
   '/export': 'Retrouver la transcription Markdown enregistrée',
+  '/copy': 'Copier la dernière réponse (ou /copy 2 pour l’avant-dernière)',
   '/doctor': 'Vérifier localement le terminal, le projet et les outils',
   '/hub-cli': 'Afficher cette aide',
   '/aide': 'Afficher les commandes',
@@ -471,8 +499,10 @@ function chatCompleter(line) {
   if (line.startsWith('@')) return [currentTools.filter((t) => t.name.startsWith(line)).map((t) => t.name), line];
   if (!line.startsWith('/')) return [[], line];
   const groups = groupSkills([...skillIndex().values()]);
-  const all = [...new Set([...CHAT_COMMANDS, ...groups.map((g) => '/' + g.id),
-    ...(line.length > 2 ? [...skillIndex().keys()].map((id) => '/' + id) : [])])];
+  const packs = installedPacks();
+  const grouped = new Set(packs.flatMap((p) => p.members.map((s) => s.id)));
+  const all = [...new Set([...CHAT_COMMANDS, ...packs.map((p) => '/' + p.id), ...groups.map((g) => '/' + g.id),
+    ...(line.length > 2 ? [...skillIndex().keys()].filter((id) => !grouped.has(id)).map((id) => '/' + id) : [])])];
   const hits = all.filter((c) => c.startsWith(line));
   return [hits.length ? hits : all.filter((c) => c.includes(line.slice(1))).slice(0, 30), line];
 }
@@ -483,6 +513,8 @@ async function chatTurn(session, text, current) {
   const slash = text.match(/^\/([\w.-]+)(?:\s+([\s\S]*))?$/);
   const command = slash?.[1]?.toLowerCase();
   const tail = slash?.[2]?.trim() || '';
+  const requestedPack = command && !CHAT_COMMANDS.includes('/' + command)
+    ? installedPacks().find((pack) => pack.id === command) : null;
   const commandArgs = (s = tail) => parseArgs(s.match(/"[^"]*"|'[^']*'|\S+/g)?.map((v) => v.replace(/^["']|["']$/g, '')) || []);
   if (command === 'fork') {
     const title = tail || `${meta.title} · copie`;
@@ -505,6 +537,16 @@ async function chatTurn(session, text, current) {
       return hit < 0 ? [] : [`${i + 1}. ${content.slice(Math.max(0, hit - 30), hit + tail.length + 80).replace(/\s+/g, ' ')}`];
     });
     chatPrint(matches.slice(-30).join('\n') || 'Aucun message correspondant.');
+    return {};
+  }
+  if (command === 'copy') {
+    const answers = meta.messages.filter((m) => m.role === 'assistant' && String(m.content || '').trim());
+    const rank = tail ? Number(tail) : 1;
+    if (!Number.isInteger(rank) || rank < 1) { chatPrint('Utilisation : /copy ou /copy 2'); return {}; }
+    const answer = answers.at(-rank);
+    if (!answer) { chatPrint('Aucune réponse à copier.'); return {}; }
+    await copyToClipboard(stripAnsi(answer.content));
+    chatPrint(`Réponse copiée (${answer.content.length} caractères).`);
     return {};
   }
   if (command === 'export') {
@@ -564,12 +606,13 @@ async function chatTurn(session, text, current) {
     const efforts = supportedEfforts(spec);
     if (!efforts.length) { chatPrint('Ce fournisseur ne communique pas d’effort réglable compatible.'); return {}; }
     const selected = tail || await openChoice('Effort · appliqué au prochain message', [
-      { id: 'auto', label: 'Automatique', detail: 'Réglage du fournisseur' },
-      ...efforts.map((id) => ({ id, label: id })),
-    ]);
+      { id: 'auto', label: 'Automatique', detail: 'Laisser le fournisseur choisir' },
+      ...efforts.map((id) => ({ id, label: id, detail: modelMetadata.get(current)?.effortDescriptions?.[id] || '' })),
+    ], meta.effort || 'auto');
     if (!selected) return {};
     if (selected !== 'auto' && !efforts.includes(selected)) { chatPrint(`Choisis : auto, ${efforts.join(', ')}`); return {}; }
-    notice(meta, changeNotice('effort', meta.effort || 'auto', selected) + ' Prochain message.');
+    const change = changeNotice('effort', meta.effort || 'auto', selected);
+    if (change) notice(meta, change + ' Prochain message.');
     meta.effort = selected === 'auto' ? undefined : selected;
     saveSession(session);
     return {};
@@ -599,7 +642,8 @@ async function chatTurn(session, text, current) {
   if (command === 'hub-cli' || command === 'aide' || command === 'help' || text === '/?') {
     const rows = Object.entries(CHAT_HELP).map(([name, description]) => `${color.text(name.padEnd(19))} ${color.muted(description)}`);
     rows.push(`${color.text('/<skill> [demande]')} ${color.muted('Appeler un skill installé')}`);
-    rows.push(`${color.text('@fichier')} ${color.muted('Ajouter le contenu d’un fichier au message')}`);
+    rows.push(`${color.text('@outil')} ${color.muted('Parcourir les outils · /tools pour la liste')}`);
+    rows.push(`${color.text('@chemin/fichier')} ${color.muted('Ajouter le contenu d’un fichier au message')}`);
     rows.push(`${color.text('!commande')} ${color.muted('Exécuter explicitement une commande shell')}`);
     rows.push(`${color.text('Shift+Tab')} ${color.muted('Changer le mode de permission')}`);
     console.log(box(rows, { title: 'hub-cli · commandes', paint: color.border }));
@@ -619,9 +663,11 @@ async function chatTurn(session, text, current) {
     return {};
   }
   if (command === 'login') {
-    activePrompt?.suspend?.();
-    try { await cmdLogin(commandArgs()); }
-    finally { activePrompt?.resume?.(); }
+    if (!activeRl?.terminal) {
+      chatPrint('Lance hub-cli login depuis un terminal interactif.');
+      return {};
+    }
+    await withModal(() => cmdLogin(commandArgs()));
     return {};
   }
   if (command === 'logout') {
@@ -689,9 +735,13 @@ async function chatTurn(session, text, current) {
     return {};
   }
   if (command === 'skills') {
-    if (tail) { await cmdSkills(commandArgs()); return {}; }
+    if (tail) {
+      const args = tail.match(/"[^"]*"|'[^']*'|\S+/g)?.map((v) => v.replace(/^["']|["']$/g, '')) || [];
+      await openLibrary(args);
+      return {};
+    }
     const groups = groupSkills([...skillIndex().values()]);
-    const selected = await openChoice('Skills · choisir un domaine', groups.map((g) => ({ id: g.id, label: g.label, detail: `${g.skills.length} spécialités` })));
+    const selected = await openChoice('Skills · choisir un domaine', groups.map((g) => ({ id: g.id, label: g.label, detail: `${g.skills.length} spécialité${g.skills.length > 1 ? 's' : ''}` })));
     if (!selected) return {};
     return chatTurn(session, '/' + selected, current);
   }
@@ -702,9 +752,19 @@ async function chatTurn(session, text, current) {
     chatPrint(`Conversation : ${meta.title}`);
     return {};
   }
-  const group = slash && !tail && groupSkills([...skillIndex().values()]).find((g) => g.id === command);
+  if (requestedPack && !tail) {
+    chatPrint(`/${requestedPack.id} · ${requestedPack.members.length} spécialités disponibles. Ajoute ta demande : l’agent choisira le skill adapté.`);
+    return { prefill: `/${requestedPack.id} ` };
+  }
+  const group = slash && !tail && !requestedPack && groupSkills([...skillIndex().values()]).find((g) => g.id === command);
   if (group) {
-    const selected = await openChoice(group.label, group.skills.map((s) => ({ id: s.id, label: s.id, detail: s.description })));
+    const memberIds = new Set(group.skills.map((s) => s.id));
+    const packs = installedPacks().filter((p) => p.members.some((s) => memberIds.has(s.id)));
+    const grouped = new Set(packs.flatMap((p) => p.members.map((s) => s.id)));
+    const selected = await openChoice(group.label, [
+      ...packs.map((p) => ({ id: p.id, label: p.label || p.id, detail: `${p.members.length} spécialités · sélection automatique` })),
+      ...group.skills.filter((s) => !grouped.has(s.id)).map((s) => ({ id: s.id, label: s.id, detail: s.description })),
+    ]);
     if (selected) {
       // Prefill, never send a skill to a paid model merely by selecting it.
       return { prefill: `/${selected} ` };
@@ -834,8 +894,8 @@ async function chatTurn(session, text, current) {
   if (/^\/skills(\s|$)/.test(text)) {
     const f = text.slice(7).trim().toLowerCase();
     const list = [...skillIndex().values()].filter((s) => !f || s.id.includes(f) || s.description.toLowerCase().includes(f));
-    chatPrint(list.slice(0, 40).map((s) => `  @${s.id}  ${color.dim(s.description.slice(0, 70))}`).join('\n') || '  aucun');
-    chatPrint(color.dim('  Écris @nom-du-skill dans ton message pour le charger.'));
+    chatPrint(list.slice(0, 40).map((s) => `  /${s.id}  ${color.dim(s.description.slice(0, 70))}`).join('\n') || '  aucun');
+    chatPrint(color.dim('  Écris /nom-du-skill suivi de ta demande pour le charger.'));
     return {};
   }
   if (text === '/models') {
@@ -870,7 +930,8 @@ async function chatTurn(session, text, current) {
     }
   }
   // /nom-du-skill [texte] : chaque skill installé a son slash
-  const sm = text.match(/^\/([\w.-]+)(?:\s+([\s\S]*))?$/);
+  if (requestedPack) text = tail;
+  const sm = !requestedPack && text.match(/^\/([\w.-]+)(?:\s+([\s\S]*))?$/);
   if (sm) {
     const id = sm[1].toLowerCase();
     if (!skillIndex().has(id)) {
@@ -886,11 +947,16 @@ async function chatTurn(session, text, current) {
   const expanded = expandMentions(text, meta.workdir || process.cwd());
   text = expanded.text;
   const msg = userMessage(text);
+  if (requestedPack) {
+    msg.skillPack = requestedPack.id;
+    chatPrint(`Pack /${requestedPack.id} · l’agent choisit parmi ${requestedPack.members.length} spécialités installées.`);
+  }
   if (expanded.files.length) chatPrint(color.muted(`Fichiers ajoutés : ${expanded.files.join(', ')}`));
   for (const id of msg.skills || []) {
     console.log(toolCall('Skill', id));
     console.log(toolResult(skillIndex().get(id)?.description || 'Skill sélectionné'));
   }
+  msg.at = new Date().toISOString();
   meta.messages.push(msg);
   if (meta.title === 'chat') meta.title = text.replace(/\s+/g, ' ').trim().slice(0, 60) || 'chat';
   saveSession(session);
@@ -904,15 +970,26 @@ async function chatTurn(session, text, current) {
       const stop = (_text, key) => { if (key?.name === 'escape') controller.abort(new Error('Travail interrompu.')); };
       process.stdin.on('keypress', stop);
       try {
+        const started = Date.now();
+        const originalHistory = meta.messages.slice(0, -1);
+        const modelHistory = expand(originalHistory);
         const result = await runAgent({
           provider: resolved.provider, model: resolved.model,
-          task: expand([msg])[0].content, history: expand(meta.messages.slice(0, -1)),
+          task: expand([msg])[0].content, history: modelHistory,
           cwd: meta.workdir || process.cwd(), system, ...options,
           permission: meta.mode === 'plan' ? 'readonly' : meta.mode === 'auto-accept' ? 'yolo' : 'ask',
           confirm: makeConfirm(), signal: controller.signal,
           onUsage: (usage) => recordUsage(meta, usage),
           log: (text) => chatPrint(text),
         });
+        // Keep routing instructions out of the visible conversation and saved user text.
+        result.messages = restoreChatMessages(result, modelHistory, originalHistory, msg);
+        // The agent rebuilds the turn's messages: date them from this turn's question onwards.
+        const at = new Date().toISOString();
+        const turn = result.messages.slice(Math.max(0, result.messages.findLastIndex((m) => m.role === 'user')));
+        for (const m of turn) m.at ||= m.role === 'user' ? msg.at : at;
+        const answer = turn.findLast((m) => m.role === 'assistant');
+        if (answer) answer.ms = Date.now() - started;
         meta.messages = result.messages;
       } finally { process.stdin.off('keypress', stop); }
     } else {
@@ -923,7 +1000,7 @@ async function chatTurn(session, text, current) {
       onUsage: (usage) => { requestUsage = usage; meta.pendingUsage = usage; },
     }), activeRl?.terminal);
     chatPrint(color.muted(`  ${r.id} · ${fmtMs(r.ms)}\n`));
-    meta.messages.push({ role: 'assistant', content: r.text, model: r.id });
+    meta.messages.push({ role: 'assistant', content: r.text, model: r.id, at: new Date().toISOString(), ms: r.ms });
     }
   } catch (e) {
     notice(meta, 'Tour interrompu ou en erreur ; la demande a été conservée.');
@@ -948,10 +1025,33 @@ async function chatLoop(session, startModel) {
     completer: chatCompleter,
   });
   activeRl = rl;
+  let recentSessions = [];
+  function refreshSessions() {
+    if (!rl.terminal) return;
+    const cwd = meta.workdir || process.cwd();
+    recentSessions = listSessions().filter(({ dir, meta: item }) =>
+      dir === session.dir || ((!item.workdir || path.relative(cwd, item.workdir) === '') &&
+        (item.messages?.length || (item.title && item.title !== 'chat'))))
+      .map(({ dir, meta: item }) => ({ dir, title: item.title || path.basename(dir) }));
+  }
+  function openRecent(dir) {
+    if (dir === session.dir) return;
+    const next = loadSession(dir);
+    if (!next.meta) { chatPrint('Cette session n’est plus disponible.'); refreshSessions(); return; }
+    if (!Array.isArray(next.meta.messages)) next.meta.messages = [];
+    session = next;
+    meta = next.meta;
+    current = meta.model || current;
+    currentTools = toolEntries(meta.workdir || process.cwd());
+    refreshSessions();
+    activePrompt?.reset?.(replaySession(meta));
+  }
+  refreshSessions();
   const prompt = chatPrompt(rl,
     () => ({
       model: current, dir: meta.workdir || process.cwd(),
       title: meta.title,
+      sessions: recentSessions, activeDir: session.dir, openRecent,
       messages: meta.messages,
       streaming: meta.streaming,
       usage: usageLabel(meta),
@@ -959,11 +1059,13 @@ async function chatLoop(session, startModel) {
       permission: `${meta.mode === 'plan' ? 'lecture seule' : meta.mode === 'auto-accept' ? 'accès étendu' : 'travail'} · effort ${meta.effort || 'auto'}`,
     }),
     (line, limit) => chatCompleter(line)[0].slice(0, limit).map(cmd => [
-      cmd, CHAT_HELP[cmd] || currentTools.find((t) => t.name === cmd)?.description || skillIndex().get(cmd.slice(1))?.description || 'Domaine de skills',
+      cmd, CHAT_HELP[cmd] || currentTools.find((t) => t.name === cmd)?.description ||
+        installedPacks().find((p) => '/' + p.id === cmd)?.description ||
+        skillIndex().get(cmd.slice(1))?.description || 'Domaine de skills',
     ]),
   );
   activePrompt = prompt;
-  console.log(banner({ version: VERSION, model: current, cwd: meta.workdir || process.cwd() }));
+  console.log(banner({ version: VERSION, model: current, effort: meta.effort || 'auto', cwd: meta.workdir || process.cwd() }));
   if (meta.messages.length || meta.events?.length) chatPrint(replaySession(meta));
   const queue = [];
   let closed = false;
@@ -971,6 +1073,7 @@ async function chatLoop(session, startModel) {
   const cyclePermissionMode = (_, key) => {
     if (key?.name !== 'tab' || !key.shift) return;
     meta.mode = cycleMode(meta.mode || 'normal');
+    saveSession(session);
     chatPrint(`Mode : ${meta.mode}`);
     showPrompt();
   };
@@ -1013,6 +1116,7 @@ async function chatLoop(session, startModel) {
         chatPrint(`  ${KO} ${color.err(stripAnsi(e.message).split('\n').slice(0, 5).join('\n  '))}\n`);
       }
     }
+    refreshSessions();
     showPrompt();
   }
   rl.close();
@@ -1060,7 +1164,7 @@ function makeConfirm() {
       confirmingInput = true;
       activePrompt?.suspend?.();
       try {
-        ans = await new Promise((res) => activeRl.question(question, res));
+        ans = await askConfirmation(activeRl, question);
       } finally {
         confirmingInput = false;
         activePrompt?.resume?.();
@@ -1090,7 +1194,7 @@ async function cmdRun(args) {
   const expanded = expand([first])[0].content;
   const session = createSession({ title: 'run ' + task, model: r.id });
   Object.assign(session.meta, { kind: 'run', workdir: cwd, mode });
-  session.meta.messages.push(first);
+  session.meta.messages.push({ ...first, at: new Date().toISOString() });
   const modeLabel = mode === 'readonly' ? 'lecture seule' : mode === 'full' ? 'accès complet' : 'écriture autorisée';
   console.error(`${chip(mode === 'full' ? 'warn' : mode === 'readonly' ? 'ok' : 'accent', modeLabel)} ${color.bold(color.text(r.id))} ${color.muted('· ' + (r.provider.agent ? r.provider.label : 'agent hub-cli') + ' · ' + cwd)}\n`);
 
@@ -1118,7 +1222,7 @@ async function cmdRun(args) {
       text = out.text;
     }
   } finally {
-    if (text) session.meta.messages.push({ role: 'assistant', content: text, model: r.id });
+    if (text) session.meta.messages.push({ role: 'assistant', content: text, model: r.id, at: new Date().toISOString(), ms: Date.now() - t0 });
     saveSession(session);
   }
   console.error(color.muted(`\n  ${r.id} · ${fmtMs(Date.now() - t0)} · session ${path.basename(session.dir)}`));
@@ -1238,15 +1342,22 @@ async function cmdSkills(args) {
     console.log(`${color.bold(s.id)} ${color.dim('· ' + s.source + ' · ' + s.dir)}\n${color.dim(s.description)}\n\n${loadSkillBody(s)}`);
     return;
   }
-  const f = (sub || '').toLowerCase();
+  const f = args._.join(' ').toLowerCase();
   const { skills, duplicates } = scanAll();
-  const list = skills.filter((s) => !f || s.id.includes(f) || s.description.toLowerCase().includes(f));
+  const packs = packsForSkills(skills);
+  const grouped = new Set(packs.flatMap((p) => p.members.map((s) => s.id)));
+  const entries = [
+    ...packs.map((p) => ({ ...p, source: 'pack', description: `${p.members.length} spécialités · choix automatique selon ta demande` })),
+    ...skills.filter((s) => !grouped.has(s.id)),
+  ];
+  const list = entries.filter((s) => !f || `${s.id} ${s.description}`.toLowerCase().includes(f) ||
+    s.members?.some((m) => `${m.id} ${m.description}`.toLowerCase().includes(f)));
   const bySource = {};
   for (const s of skills) bySource[s.source] = (bySource[s.source] || 0) + 1;
-  for (const s of list) console.log(`  ${pad(color.bold('@' + s.id), 40)} ${pad(color.dim(s.source), 22)} ${s.description.slice(0, 60)}`);
-  console.log(`\n  ${list.length}/${skills.length} skills · ` + Object.entries(bySource).map(([k, v]) => `${k} ${v}`).join(' · '));
+  for (const s of list) console.log(`  ${pad(color.bold('/' + s.id), 40)} ${pad(color.dim(s.source), 22)} ${s.description.slice(0, 60)}`);
+  console.log(`\n  ${list.length}/${entries.length} entrées · ${skills.length} spécialités installées · ` + Object.entries(bySource).map(([k, v]) => `${k} ${v}`).join(' · '));
   if (duplicates.length) console.log(color.dim(`  ${duplicates.length} doublons ignorés (le premier gagne)`));
-  console.log(color.dim(`  hub-cli skills show <id> · hub-cli skills sync (vers OpenCode) · écris @id dans un message`));
+  console.log(color.dim(`  hub-cli skills show <id> · hub-cli skills sync (vers OpenCode) · dans le chat : /id suivi de ta demande`));
 }
 
 async function cmdUse(args) {

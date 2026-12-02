@@ -203,7 +203,7 @@ export const anthropic = {
       headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
     });
     await failOn(res);
-    return ((await res.json()).data || []).map((m) => ({ id: m.id, note: m.display_name || '' }));
+    return ((await res.json()).data || []).map((m) => ({ id: m.id, displayName: m.display_name || m.id }));
   },
   tools: true,
   async chat(model, msgs, { tools = [], system, signal } = {}) {
@@ -286,7 +286,7 @@ export const google = {
     await failOn(res);
     return ((await res.json()).models || [])
       .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
-      .map((m) => ({ id: m.name.replace(/^models\//, ''), note: m.displayName || '', contextWindow: m.inputTokenLimit }));
+      .map((m) => ({ id: m.name.replace(/^models\//, ''), displayName: m.displayName || m.name.replace(/^models\//, ''), contextWindow: m.inputTokenLimit }));
   },
   async ask(model, messages, { onToken, onUsage, system, signal } = {}) {
     const key = getKey('google');
