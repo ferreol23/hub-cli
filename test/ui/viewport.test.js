@@ -64,6 +64,26 @@ test('Ctrl+C annule la liste F2 sans fermer readline ni perdre la saisie', (t) =
   assert.deepEqual(lines, ['brouillon']);
 });
 
+test('quitter rend l’écran principal avant que readline restaure le mode clavier', () => {
+  const events = [];
+  const input = new PassThrough();
+  input.isTTY = true;
+  input.setRawMode = (raw) => events.push(raw ? 'raw' : 'cooked');
+  const output = new PassThrough();
+  Object.assign(output, { isTTY: true, columns: 80, rows: 24 });
+  output.on('data', (data) => { if (data.toString().includes('\x1b[?1049l')) events.push('main-screen'); });
+  const rl = readline.createInterface({ input, output, terminal: true });
+  const originalClose = rl.close;
+  const prompt = createViewport(rl, () => ({ model: 'fixture', messages: [] }), () => []);
+  prompt();
+  events.length = 0;
+  rl.close();
+  assert.deepEqual(events, ['main-screen', 'cooked']);
+  assert.equal(rl.close, originalClose);
+  input.destroy();
+  output.destroy();
+});
+
 test('le retour au compositeur réactive stdin même si un menu l’a arrêté directement', async (t) => {
   const input = new PassThrough();
   input.isTTY = true;

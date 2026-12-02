@@ -599,12 +599,14 @@ export function createViewport(rl, status, suggestions, { readClipboard = system
     return true;
   }
   function close() {
+    if (closed) return;
     closed = true;
     clearInterval(timer);
     out.off('resize', resize);
     rl.input.off('keypress', onKey);
     if (combinedKeypress) rl.input.off('keypress', combinedKeypress);
     rl._refreshLine = originalRefresh;
+    rl.close = originalClose;
     out.write = originalWrite;
     if (process.stderr.isTTY) process.stderr.write = stderrWrite;
     if (spinner === undefined) delete process.env.HUB_NO_SPINNER;
@@ -657,6 +659,14 @@ export function createViewport(rl, status, suggestions, { readClipboard = system
   rl.once('close', close);
   const timer = setInterval(() => { if (!editing) draw(); }, 250);
   timer.unref();
+  // readline normally restores cooked input before emitting "close". On
+  // Windows that must happen after leaving the alternate screen, or it can
+  // invalidate the parent PowerShell's console output.
+  const originalClose = rl.close;
+  rl.close = function () {
+    close();
+    return originalClose.call(this);
+  };
   const prompt = () => {
     if (closed) return;
     // Secondary UIs can pause the shared stream without updating readline's

@@ -7,6 +7,7 @@ Une entrée par version. Les dates sont celles de la création (tout a commencé
 - Souris dans les palettes `/` et `@`, les menus de choix et la liste des sessions après F2.
 - Correction des retours de bibliothèque et de saisie masquée : clavier restauré au chat, annulation des confirmations et de F2 sans quitter.
 - Correction de `write EPIPE` sous Windows à la fermeture du navigateur de skills ; installation, annulation, refus et acceptation vérifiés dans un ConPTY caché avec le lanceur PowerShell installé.
+- Fermeture du chat : l’écran principal est restauré avant le clavier de readline. Test dans une vraie fenêtre PowerShell 5.1 : 22 contrôles réussis, dont `/exit` puis une nouvelle commande PowerShell.
 - Processus auxiliaires sans nouvelle fenêtre Windows.
 - Sessions visibles en haut, messages horodatés, saisie multiligne, Ctrl+V et `/copy`.
 - Noms des modèles sans doublon ; clé Anthropic prioritaire sur les alias Claude ; choix « actuel » distinct du curseur.

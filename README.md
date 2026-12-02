@@ -77,6 +77,8 @@ Clique sur une ligne dans les palettes `/` et `@`, les choix de modèle/effort, 
 
 Ctrl+C annule une confirmation d’outil ou la liste F2 ; Échap revient aussi à la saisie. `/exit` quitte le chat. Les tests Windows se lancent avec `python test/terminal-smoke.py` dans un pseudo-terminal caché et des données temporaires.
 
+Pour une validation visuelle dans une vraie fenêtre Windows PowerShell : `python test/powershell-window.py` (Python avec Pillow et `hub-cli` installé via `npm link`). Ce test ouvre une fenêtre dédiée sur le côté, utilise des skills locaux de test et vérifie aussi le retour au shell après `/exit`. Captures et résultats restent dans `%LOCALAPPDATA%\Temp\opencode\hub-powershell-window-*`.
+
 ### API locale
 
 `hub-cli serve` écoute uniquement `127.0.0.1`, port `4317` (`HUB_API_PORT` pour le changer). Fournis `HUB_API_TOKEN` via ton environnement (secret aléatoire d’au moins 32 caractères). Chaque requête exige `Authorization: Bearer <token>`. Le serveur n’est pas démarré par le chat.

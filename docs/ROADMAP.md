@@ -56,4 +56,5 @@
 - [x] Annuler une confirmation par Ctrl+C ou Échap refuse l’action sans fermer readline ; tests de la commande suivante.
 - [x] Fenêtres auxiliaires masquées ; tests suivants dans un ConPTY caché, à la demande de Ferreol.
 - [x] `write EPIPE` après la bibliothèque corrigé par l’ordre de restauration du terminal. 109 tests Node verts ; parcours Windows complet et 16 scénarios verts en lancement direct et PowerShell.
+- [x] À la demande de Ferreol, nouveau passage dans une vraie fenêtre PowerShell 5.1 (hors ConPTY) : 22 contrôles, captures ciblées, installation de pack, refus/acceptation, erreurs et annulations. `/exit` rend la main à un PowerShell qui accepte la commande suivante. 110 tests Node verts après correction de l’ordre de fermeture du chat.
 - [ ] Validation d’une demande `/adobe` avec un fournisseur réel : routage et lecture ciblée testés avec fournisseur simulé.

@@ -8,6 +8,7 @@
 - **Terminal** : les interfaces secondaires rendent le clavier au chat dans un `finally`. Le compositeur réactive aussi explicitement son entrée ; Ctrl+C annule F2 et les confirmations sans fermer la conversation.
 - **Incident Windows confirmé** : quitter le navigateur avec `setRawMode(false)`, puis `pause()`, puis la sortie d’écran alternatif provoquait `write EPIPE`. La fermeture suspend maintenant l’entrée, attend le prochain tick, quitte l’écran alternatif puis restaure le mode précédent. Sonde comparative : ancien ordre en échec 4/6 fois, nouvel ordre 0/6 ; parcours complet et 16 scénarios passent avec Node direct puis le lanceur PowerShell installé.
 - **Tests sur le PC** : Ferreol demande des vérifications réelles, mais sans fenêtres de test qui surgissent au milieu de son écran. Utiliser le ConPTY caché ; les processus auxiliaires sont lancés avec `windowsHide`.
+- **Vrai PowerShell demandé ensuite** : pilote `test/powershell-window.py`, fenêtre dédiée sur le côté, touches Win32 adressées uniquement à sa console, HOME temporaire et captures de cette seule fenêtre. 22 contrôles réussis sur PowerShell 5.1.26100.10068 ; la sortie du chat restaure désormais l’écran avant que readline repasse le clavier en mode normal. Une commande exécutée dans PowerShell après `/exit` prouve le retour effectif au shell.
 
 ## 2026-11-30 : une seule commande publique
 - **Choix** : `hub-cli` est la seule commande installée ; l'ancien alias `hub` est retiré.
