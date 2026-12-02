@@ -2,6 +2,15 @@
 
 Une entrée par version. Les dates sont celles de la création (tout a commencé le 30/11/2026).
 
+## En cours : confort et stabilité (02/12/2026)
+- Packs de skills par produit : installation de toutes les spécialités manquantes ; `/adobe demande` propose à l’agent les spécialités installées pour choisir les consignes utiles.
+- Souris dans les palettes `/` et `@`, les menus de choix et la liste des sessions après F2.
+- Correction des retours de bibliothèque et de saisie masquée : clavier restauré au chat, annulation des confirmations et de F2 sans quitter.
+- Correction de `write EPIPE` sous Windows à la fermeture du navigateur de skills ; installation, annulation, refus et acceptation vérifiés dans un ConPTY caché avec le lanceur PowerShell installé.
+- Processus auxiliaires sans nouvelle fenêtre Windows.
+- Sessions visibles en haut, messages horodatés, saisie multiligne, Ctrl+V et `/copy`.
+- Noms des modèles sans doublon ; clé Anthropic prioritaire sur les alias Claude ; choix « actuel » distinct du curseur.
+
 ## 0.7.0 : choisir au clavier (01/12/2026)
 - Saisie en bas, session nommée par projet, historique consultable avec Pg↑/Pg↓, F redessiné. `/` filtre les commandes et les skills ; `@` recherche les outils.
 - `/model` ouvre les modèles du fournisseur actuel puis les efforts disponibles. Les autres fournisseurs restent accessibles depuis la liste. La session garde ses choix et les annonces de changement.

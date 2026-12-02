@@ -214,6 +214,7 @@ export function runBrowser({ entries, packs, installedIds, search }) {
     if (!process.stdin.isTTY || !process.stdout.isTTY) return resolve({ action: 'quit', reason: 'pas de terminal interactif' });
     const rowsAvail = () => Math.max(8, (process.stdout.rows || 30) - 9);
     let state = initialState({ entries, packs, installedIds, search, pageSize: rowsAvail() });
+    const wasRaw = process.stdin.isRaw;
     readline.emitKeypressEvents(process.stdin);
     process.stdin.setRawMode(true);
     process.stdin.resume();
@@ -222,13 +223,20 @@ export function runBrowser({ entries, packs, installedIds, search }) {
       state = { ...state, pageSize: rowsAvail() };
       process.stdout.write('\x1b[H\x1b[J' + render(state, { rows: process.stdout.rows, cols: termCols() }).join('\n'));
     };
+    let finished = false;
     const finish = (res) => {
+      if (finished) return;
+      finished = true;
       process.stdin.off('keypress', onKey);
       process.stdout.off('resize', draw);
-      process.stdin.setRawMode(false);
       process.stdin.pause();
-      process.stdout.write('\x1b[?25h\x1b[?1049l');
-      resolve(res);
+      // Node stops the underlying stdin read on the next tick. Restoring cooked
+      // mode sooner starts a ReadConsole against the alternate screen on Windows.
+      process.nextTick(() => {
+        process.stdout.write('\x1b[?25h\x1b[?1049l');
+        process.stdin.setRawMode(wasRaw);
+        resolve(res);
+      });
     };
     const onKey = (_str, key) => {
       state = reduce(state, key || {});

@@ -1,5 +1,14 @@
 # Choix de hub-cli
 
+## 2026-12-02 : packs, souris et stabilité du terminal
+- **Demande de Ferreol** : une entrée par famille (Anima, Adobe, Angular…), qui installe les spécialités manquantes. `/adobe demande` laisse ensuite l’agent choisir les spécialités utiles parmi celles installées.
+- **Chargement** : descriptions et chemins proposés au modèle ; lecture des `SKILL.md` pertinents avec ses outils. Les corps de tous les skills ne sont pas injectés ensemble. Les skills individuels restent appelables.
+- **Regroupement** : frontières de noms, produits connus et signatures d’éditeur. Anima et animation restent distincts ; les préfixes génériques ne sont pas fusionnés arbitrairement.
+- **Souris** : clic dans la palette `/` ou `@`, les choix de modèles/efforts et les sessions après F2. Au repos, la sélection de texte reste disponible ; `HUB_MOUSE=always` rend les sessions directement cliquables, `off` désactive le suivi.
+- **Terminal** : les interfaces secondaires rendent le clavier au chat dans un `finally`. Le compositeur réactive aussi explicitement son entrée ; Ctrl+C annule F2 et les confirmations sans fermer la conversation.
+- **Incident Windows confirmé** : quitter le navigateur avec `setRawMode(false)`, puis `pause()`, puis la sortie d’écran alternatif provoquait `write EPIPE`. La fermeture suspend maintenant l’entrée, attend le prochain tick, quitte l’écran alternatif puis restaure le mode précédent. Sonde comparative : ancien ordre en échec 4/6 fois, nouvel ordre 0/6 ; parcours complet et 16 scénarios passent avec Node direct puis le lanceur PowerShell installé.
+- **Tests sur le PC** : Ferreol demande des vérifications réelles, mais sans fenêtres de test qui surgissent au milieu de son écran. Utiliser le ConPTY caché ; les processus auxiliaires sont lancés avec `windowsHide`.
+
 ## 2026-11-30 : une seule commande publique
 - **Choix** : `hub-cli` est la seule commande installée ; l'ancien alias `hub` est retiré.
 - **Raison** : Ferreol veut une entrée unique qui ouvre l'application interactive.

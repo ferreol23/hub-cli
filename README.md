@@ -22,7 +22,7 @@ hub-cli           # ouvre l’app interactive
 | **App interactive** | `hub-cli` ouvre l’espace de travail. `/hub-cli` affiche l’aide ; modèles, comptes, skills, MCP, agents et sessions se pilotent depuis la saisie. `/sessions` ouvre le sélecteur au clavier. |
 | **Agents** | `/run <tâche>` : lit, écrit, lance des commandes, cherche le web. `/run --readonly` ou `/run --yolo`. |
 | **Comparer** | `/ask <question> -m codex/default,oc/opencode/big-pickle` |
-| **Skills installés** | `/skills` : skills Claude, Codex et skills fournis par les plugins Claude. `/<nom>` dans le chat (Tab complète) ou `@nom` dans un message. |
+| **Skills installés** | `/skills` : skills Claude, Codex et skills fournis par les plugins Claude. Les spécialités d’un produit sont regroupées : `/adobe ta demande`, `/anima ta demande`, etc. L’agent lit la spécialité pertinente parmi les skills installés du pack. |
 | **Bibliothèque de skills** | **9 619 skills uniques**, 15 groupes, 44 sources GitHub. `/add skills` ouvre la bibliothèque. `/skills search seo`, `/skills add <id\|dossier\|.zip\|lien\|owner/repo>`, `/skills new`, `/skills remove`. Contrôle de sécurité avant installation. |
 | **MCP** | `/mcp` : Blender, After Effects, Obsidian, graphify, Roblox, Playwright… `/mcp sync --project <dossier>` les donne à OpenCode pour un projet (pas en global : OpenCode les relance à chaque session, voir `docs/CHOICES.md`). |
 | **OpenCode** | `hub-cli skills sync` rend les skills compatibles accessibles à OpenCode. Les plugins Claude ne sont pas des plugins OpenCode : seuls leurs dossiers de skills sont partageables automatiquement. |
@@ -64,6 +64,18 @@ Lance `hub-cli`, puis écris ton message. Tape `/` pour afficher les commandes :
 | Retrouver un passage, le fichier Markdown ou un diagnostic | `/find texte`, `/export`, `/doctor` |
 
 La consommation affichée correspond aux compteurs effectivement reçus. Le contexte est une estimation ; le coût n’apparaît en dollars que si le fournisseur communique un montant. `/admin` ouvre une nouvelle session Windows en lecture seule après confirmation UAC ; les droits d’une session ordinaire ne changent pas.
+
+### Packs de skills
+
+Dans `/add skills`, une entrée de produit regroupe ses spécialités (par exemple Anima ou Adobe). Installer un pack installe les membres manquants ; chaque membre conserve son contrôle et son résultat d’installation. Les compétences locales After Effects et Premiere appartiennent aussi au pack Adobe. Un pack ne télécharge pas automatiquement les skills absents quand on l’appelle dans le chat.
+
+Dans le chat, `/adobe anime mon logo` présente à l’agent les descriptions et les chemins des spécialités installées. Il choisit les fichiers `SKILL.md` utiles et les lit avant de travailler. Les consignes de toutes les spécialités ne sont pas chargées à chaque demande. Les commandes individuelles restent utilisables par leur nom exact.
+
+### Souris et annulation
+
+Clique sur une ligne dans les palettes `/` et `@`, les choix de modèle/effort, ou les sessions après F2. Au repos, le terminal garde la sélection de texte normale. `HUB_MOUSE=always` active aussi les clics directs sur les sessions ; `HUB_MOUSE=off` désactive les clics. Dans un menu qui capture la souris, Windows Terminal permet la sélection avec Shift+glisser.
+
+Ctrl+C annule une confirmation d’outil ou la liste F2 ; Échap revient aussi à la saisie. `/exit` quitte le chat. Les tests Windows se lancent avec `python test/terminal-smoke.py` dans un pseudo-terminal caché et des données temporaires.
 
 ### API locale
 

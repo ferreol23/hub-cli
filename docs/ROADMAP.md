@@ -31,8 +31,8 @@
 - [x] Contrôle de sécurité avant installation
 - [x] Mode « slash seulement » par défaut pour ne pas gonfler les tokens
 - [ ] Mise à jour des skills installés (`hub-cli skills update`) : comparer le SHA enregistré avec celui du dépôt
-- [ ] Test du navigateur `/add skills` dans un vrai terminal par Ferreol (la logique est testée avec de fausses touches, pas l'affichage réel)
-- [ ] Le navigateur dans le chat : relance un processus (`/add skills`) ; vérifier le retour au chat sous Windows Terminal
+- [x] Navigateur `/add skills` : rendu inspecté dans conhost ; installation réelle de fixtures locales et retour au chat vérifiés dans ConPTY, y compris via le lanceur PowerShell installé.
+- [x] Retour de bibliothèque après installation, annulation, refus et acceptation : plus de fermeture dans les scénarios ConPTY testés le 02/12.
 - [ ] Plus de sources : ajouter des dépôts avec `hub-cli skills catalog add-source owner/repo`
 - [ ] Plus de fonctions façon Claude Code : commandes slash perso (`~\.claude\commands`), `@fichier`, `!commande`, `/compact`, `/status`, `/cost`, `/init`, sous-agents, mode plan
 
@@ -47,3 +47,13 @@
 - [x] `/` et `@` filtrables au clavier, choix modèle → effort, sessions nommées et changement de projet.
 - [x] Test ConPTY Windows isolé : navigation, sélection, reprise, redimensionnement, création et sortie sans appel de modèle.
 - [x] API locale explicite et authentifiée ; tests du chat HTTP avec fournisseur simulé.
+
+## Confort et stabilité (02/12/2026)
+- [x] Packs par produit dans la bibliothèque et les skills installés ; routage `/adobe demande` vers les descriptions et chemins utiles.
+- [x] Installation partielle et recherche d’un membre sans couper le pack au plafond de résultats.
+- [x] Clics sur sessions après F2, palettes et choix ; vérifiés dans conhost avec messages souris Windows ciblés, captures conservées dans le dossier temporaire.
+- [x] Reprise explicite de l’entrée au retour au compositeur ; Ctrl+C dans F2 ne quitte plus le chat.
+- [x] Annuler une confirmation par Ctrl+C ou Échap refuse l’action sans fermer readline ; tests de la commande suivante.
+- [x] Fenêtres auxiliaires masquées ; tests suivants dans un ConPTY caché, à la demande de Ferreol.
+- [x] `write EPIPE` après la bibliothèque corrigé par l’ordre de restauration du terminal. 109 tests Node verts ; parcours Windows complet et 16 scénarios verts en lancement direct et PowerShell.
+- [ ] Validation d’une demande `/adobe` avec un fournisseur réel : routage et lecture ciblée testés avec fournisseur simulé.
