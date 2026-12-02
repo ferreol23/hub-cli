@@ -49,6 +49,7 @@
 - [x] API locale explicite et authentifiée ; tests du chat HTTP avec fournisseur simulé.
 
 ## Confort et stabilité (02/12/2026)
+- [x] Indicateur d’attente façon Claude Code en bas : animation, secondes écoulées, état de streaming, pause et arrêt. 111 tests Node verts ; parcours ConPTY complet et 16 scénarios verts (exécutés séparément des tests de presse-papiers).
 - [x] Packs par produit dans la bibliothèque et les skills installés ; routage `/adobe demande` vers les descriptions et chemins utiles.
 - [x] Installation partielle et recherche d’un membre sans couper le pack au plafond de résultats.
 - [x] Clics sur sessions après F2, palettes et choix ; vérifiés dans conhost avec messages souris Windows ciblés, captures conservées dans le dossier temporaire.

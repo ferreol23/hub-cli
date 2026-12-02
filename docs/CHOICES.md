@@ -1,5 +1,11 @@
 # Choix de hub-cli
 
+## 2026-12-02 : indicateur d’attente façon Claude Code
+- **Demande de Ferreol** : un petit indicateur tournant en bas quand le modèle réfléchit, finalement « comme sur Claude Code ».
+- **Choix** : symbole étoilé qui tourne/pulse toutes les 100 ms, durée du tour en secondes, « Réflexion… » en attente puis « Rédaction… » lorsque le fournisseur transmet du texte en streaming. Aucun pourcentage inventé.
+- **Rendu** : le compositeur garde la main sur l’écran ; seule la ligne modifiée est repeinte. Pause lors d’un menu externe, arrêt à la fin du tour et à la fermeture. Mode ASCII conservé ; `HUB_NO_SPINNER` garde un symbole fixe.
+- **Tests Windows** : exécuter `npm test` et `test/terminal-smoke.py` séparément : les deux manipulent le presse-papiers réel et ne sont donc pas indépendants.
+
 ## 2026-12-02 : publication GitHub
 - **Choix confirmé par Ferreol** : rendre `ferreol23/hub-cli` public pour permettre le téléchargement.
 - **Vérification** : visibilité `PUBLIC` retournée par GitHub et page du dépôt accessible sans authentification.

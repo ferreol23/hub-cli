@@ -3,6 +3,7 @@
 Une entrée par version. Les dates sont celles de la création (tout a commencé le 30/11/2026).
 
 ## En cours : confort et stabilité (02/12/2026)
+- Attente façon Claude Code : petit symbole animé en bas, durée écoulée et « Rédaction… » pendant la réponse en streaming. Seule la ligne d’activité est rafraîchie ; pause dans les menus et arrêt au retour à la saisie.
 - Packs de skills par produit : installation de toutes les spécialités manquantes ; `/adobe demande` propose à l’agent les spécialités installées pour choisir les consignes utiles.
 - Souris dans les palettes `/` et `@`, les menus de choix et la liste des sessions après F2.
 - Correction des retours de bibliothèque et de saisie masquée : clavier restauré au chat, annulation des confirmations et de F2 sans quitter.

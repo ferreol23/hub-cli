@@ -5,6 +5,7 @@ import { color, theme } from './theme.js';
 import { clockOf, replaySession, workLabel } from '../session.js';
 import { fmtMs } from '../util.js';
 import { readClipboard as systemClipboard } from '../secrets.js';
+import { spinnerFrame, SPINNER_INTERVAL } from './spinner.js';
 
 // Lines that start a message in printed output (see replaySession).
 const MARKER = /^(?:[❯●└◆] |❯$|──|Travail : \d)/;
@@ -512,6 +513,12 @@ export function createViewport(rl, status, suggestions, { readClipboard = system
       const shown = wrap(left + flat(rl.line.slice(rl.cursor)), room)[0];
       rows.push(`${color.accent(glyph().prompt)} ${tag ? `${padTo(shown, room)} ${color.muted(tag)}` : shown}`);
       cursor = Math.min(room + 2, 3 + vlen(left));
+    } else if (turn) {
+      const elapsed = Math.max(0, Date.now() - turn.started);
+      const mark = spinnerFrame(elapsed, { animate: !spinner });
+      const label = s.streaming ? 'Rédaction…' : 'Réflexion…';
+      rows.push(spread(`${mark} ${label} · ${Math.floor(elapsed / 1000)} s`,
+        'Échap pour interrompre', width, color.accent));
     } else rows.push(color.muted(clip('En cours… Échap pour interrompre', width - 1)));
     const inputRow = rows.length;
     if (ruleBelow) rows.push(color.border(ruler));
@@ -553,7 +560,7 @@ export function createViewport(rl, status, suggestions, { readClipboard = system
     if (line.trim()) {
       const span = { time: clockOf(new Date()) };
       append(`❯ ${clean(line)}\n`, span);
-      turn = { span, after: transcript.length, before: (status().messages || []).length };
+      turn = { span, after: transcript.length, before: (status().messages || []).length, started: Date.now() };
     }
     scroll = 0;
     draw();
@@ -657,7 +664,7 @@ export function createViewport(rl, status, suggestions, { readClipboard = system
   out.on('resize', resize);
   rl.on('line', onLine);
   rl.once('close', close);
-  const timer = setInterval(() => { if (!editing) draw(); }, 250);
+  const timer = setInterval(() => { if (!editing && turn) draw(); }, SPINNER_INTERVAL);
   timer.unref();
   // readline normally restores cooked input before emitting "close". On
   // Windows that must happen after leaving the alternate screen, or it can

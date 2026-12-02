@@ -1,9 +1,15 @@
 import { color, theme } from './theme.js';
 import { clip, cols } from './layout.js';
 
-const FRAMES = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+// A small rotating/pulsing mark, in the spirit of Claude Code.
+const FRAMES = ['·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '✢'];
 const ASCII_FRAMES = ['|', '/', '-', '\\'];
-const VERBS = ['Réflexion', 'Analyse', 'Recherche', 'Rédaction', 'Assemblage'];
+export const SPINNER_INTERVAL = 100;
+
+export function spinnerFrame(elapsed, { animate = true } = {}) {
+  const frames = theme.ascii ? ASCII_FRAMES : FRAMES;
+  return frames[animate ? Math.floor(Math.max(0, elapsed) / SPINNER_INTERVAL) % frames.length : 0];
+}
 
 let cursorHidden = false;
 process.on('exit', () => {
@@ -13,20 +19,19 @@ process.on('exit', () => {
 // Indicateur d'attente sur la sortie d'erreur (n'abîme pas ce qu'on redirige vers un fichier)
 export function startSpinner(label, { interruptible = false } = {}) {
   if (!process.stderr.isTTY || process.env.HUB_NO_SPINNER) return { stop() {}, update() {} };
-  const frames = theme.ascii ? ASCII_FRAMES : FRAMES;
   const t0 = Date.now();
-  let i = 0;
   let text = label;
   process.stderr.write('\x1b[?25l');
   cursorHidden = true;
   const draw = () => {
-    const s = Math.floor((Date.now() - t0) / 1000);
-    const verb = text || VERBS[Math.floor(s / 3) % VERBS.length];
+    const elapsed = Date.now() - t0;
+    const s = Math.floor(elapsed / 1000);
+    const verb = text || 'Réflexion…';
     const hint = interruptible ? ' · esc pour interrompre' : '';
-    process.stderr.write('\r\x1b[2K' + color.muted(clip(`${frames[i++ % frames.length]} ${verb} · ${s} s${hint}`, cols())));
+    process.stderr.write('\r\x1b[2K' + color.accent(clip(`${spinnerFrame(elapsed)} ${verb} · ${s} s${hint}`, cols())));
   };
   draw();
-  const timer = setInterval(draw, 90);
+  const timer = setInterval(draw, SPINNER_INTERVAL);
   let stopped = false;
   return {
     update(t) {
