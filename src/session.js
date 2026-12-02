@@ -64,18 +64,41 @@ export function saveSession(session) {
   save('transcript.md', lines.join('\n'));
 }
 
+// Local HH:MM of a recorded message; older sessions have no time and show none.
+export function clockOf(at) {
+  const date = at ? new Date(at) : null;
+  if (!date || Number.isNaN(date.getTime())) return '';
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+export const workLabel = (ms) => `Travail : ${(ms / 1000).toFixed(1).replace('.', ',')} s`;
+
+// Compaction may replace the request with a user-role summary. Only restore
+// the original message objects; never mistake that summary for the question.
+export function restoreChatMessages(result, expandedHistory, originalHistory, question) {
+  const originals = new Map(expandedHistory.map((message, i) => [message, originalHistory[i]]));
+  return result.messages.map((message) =>
+    message === result.requestMessage ? question : originals.get(message) || message);
+}
+
+// One line per message: "❯ 10:31 · question", "● 10:31 · réponse", "◆ évènement",
+// then "Travail : 5,9 s" when the answer's duration was recorded.
 export function replaySession(meta) {
+  const messages = meta.messages || [];
   const byIndex = new Map();
   for (const event of meta.events || []) {
-    const index = Math.min(meta.messages.length, event.after);
+    const index = Math.min(messages.length, event.after);
     if (!byIndex.has(index)) byIndex.set(index, []);
-    byIndex.get(index).push(`── ↔ ${event.text}`);
+    byIndex.get(index).push(`◆ ${event.text}`);
   }
   const lines = [];
-  for (let i = 0; i <= meta.messages.length; i++) {
+  for (let i = 0; i <= messages.length; i++) {
     lines.push(...(byIndex.get(i) || []));
-    const message = meta.messages[i];
-    if (message) lines.push(`${message.role === 'user' ? '❯' : message.role === 'tool' ? '└' : '●'} ${message.content || ''}`);
+    const message = messages[i];
+    if (!message || (message.role === 'assistant' && !message.content)) continue;
+    const time = message.role === 'tool' ? '' : clockOf(message.at);
+    lines.push(`${message.role === 'user' ? '❯' : message.role === 'tool' ? '└' : '●'} ${time ? `${time} · ` : ''}${message.content || ''}`);
+    if (message.role === 'assistant' && Number.isFinite(message.ms)) lines.push(workLabel(message.ms));
   }
   return lines.join('\n');
 }

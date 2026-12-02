@@ -41,7 +41,8 @@ export async function runAgent({ provider, model, task, cwd, permission = 'ask',
   const mcp = new McpManager();
   const tools = [...makeTools(cwd), ...makeMcpTools(mcp)];
   const byName = new Map(tools.map((t) => [t.name, t]));
-  let msgs = [...history, { role: 'user', content: task }];
+  const requestMessage = { role: 'user', content: task };
+  let msgs = [...history, requestMessage];
   let finalText = '';
 
   try {
@@ -99,6 +100,6 @@ export async function runAgent({ provider, model, task, cwd, permission = 'ask',
     }
     if (step === maxSteps) finalText = `(arrêté après ${maxSteps} étapes)`;
   }
-  return { text: finalText, messages: msgs };
+  return { text: finalText, messages: msgs, requestMessage };
   }
 }

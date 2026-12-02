@@ -8,6 +8,16 @@ import { installCatalogEntry, installedMeta, listInstalled, uninstall, scaffoldS
 import { riskLabel, riskRank } from './scan.js';
 import { runBrowser } from './browser.js';
 import { scanAll } from '../skills.js';
+import { buildSkillPacks, packIndex, collapseToPacks, isPack, findPack, packStatus } from '../features/skill-packs.js';
+
+// Packs (Adobe, Anima, Azure…) calculés une fois par index chargé.
+const packCache = new WeakMap();
+function packsOf(idx) {
+  if (!packCache.has(idx)) packCache.set(idx, buildSkillPacks(idx.entries));
+  return packCache.get(idx);
+}
+
+const installedNow = () => new Set([...listInstalled().map((s) => s.id), ...scanAll().skills.map((s) => s.id)]);
 
 const bar = (n, max, w = 24) => '█'.repeat(Math.max(n ? 1 : 0, Math.round((n / max) * w)));
 
@@ -187,27 +197,63 @@ export async function libraryCommand(args) {
     const q = rest.join(' ');
     const group = groupFromFlag(args.flags.group);
     const known = new Set([...listInstalled().map((s) => s.id)]);
-    const hits = searchCatalog(q, { group, limit: args.flags.all ? 200 : 25 });
+    // Recherche complète puis regroupement : un membre trouvé affiche son pack entier, sans perdre de résultat au plafond.
+    const rows = collapseToPacks(searchCatalog(q, { group, limit: Infinity }), packIndex(packsOf(idx)));
+    const hits = rows.slice(0, args.flags.all ? 200 : 25);
     if (!hits.length) return console.log(color.muted(`  Rien pour « ${q} »${group ? ' dans ce groupe' : ''}. hub-cli skills catalog pour voir les groupes.`));
-    for (const e of hits) console.log(`  ${known.has(e.id) ? OK : ' '} ${pad(color.bold(color.text(e.id)), 40)} ${pad(color.muted(groupLabel(e.group)), 34)} ${e.description.slice(0, 70)}`);
-    console.log(color.muted(`\n  ${hits.length} résultat(s) sur ${idx.total} · installer : hub-cli skills add <id>   ou   hub-cli skills browse`));
+    for (const e of hits) {
+      if (isPack(e)) {
+        const st = packStatus(e, known);
+        const mark = st.state === 'all' ? OK : st.state === 'partial' ? color.warn('~') : ' ';
+        console.log(`  ${mark} ${pad(color.bold(color.text('pack:' + e.id)), 40)} ${pad(color.muted(`${st.total} skills${st.installed ? `, ${st.installed} installé(s)` : ''}`), 34)} ${e.description.slice(0, 70)}`);
+      } else console.log(`  ${known.has(e.id) ? OK : ' '} ${pad(color.bold(color.text(e.id)), 40)} ${pad(color.muted(groupLabel(e.group)), 34)} ${e.description.slice(0, 70)}`);
+    }
+    console.log(color.muted(`\n  ${hits.length} résultat(s)${rows.length > hits.length ? ` affichés sur ${rows.length}` : ''} · installer : hub-cli skills add <id | pack:nom>   ou   hub-cli skills browse`));
     return;
   }
 
   if (sub === 'browse' || (sub === 'add' && !rest.length)) {
     const idx = needCatalog();
-    const installedIds = new Set([...listInstalled().map((s) => s.id), ...scanAll().skills.map((s) => s.id)]);
-    const res = await runBrowser({ entries: idx.entries, installedIds, search: (q, g) => searchCatalog(q, { group: g || undefined, limit: 2000 }) });
+    const installedIds = installedNow();
+    // Pas de plafond : le navigateur regroupe les packs après la recherche, un plafond couperait des familles.
+    const res = await runBrowser({ entries: idx.entries, packs: packsOf(idx), installedIds, search: (q, g) => searchCatalog(q, { group: g || undefined, limit: Infinity }) });
     if (res.reason) throw new Error(`Le navigateur a besoin d'un vrai terminal (${res.reason}). Utilise : hub-cli skills search <mot>  puis  hub-cli skills add <id>`);
     if (res.action !== 'install') return console.log(color.muted('  Rien installé.'));
-    console.log(color.muted(`\n  Installation de ${res.ids.length} skill(s)…\n`));
+    const packNote = res.packs?.length ? ` dont ${res.packs.length} pack(s) : ${res.packs.join(', ')}` : '';
+    console.log(color.muted(`\n  Installation de ${res.ids.length} skill(s)${packNote}…\n`));
     return installIds(res.ids, args);
   }
 
+  // « pack:adobe » (ou « adobe » quand ce n'est ni un skill du catalogue ni un chemin) : installe les membres manquants
+  const packFor = (src) => {
+    if (!hasCatalog()) return null;
+    const explicit = /^pack:/i.test(src);
+    if (!explicit && (getEntry(src) || /[/\\.:]/.test(src))) return null;
+    const pack = findPack(packsOf(loadIndex()), src);
+    if (explicit && !pack) throw new Error(`Pack inconnu : ${src} (cherche avec : hub-cli skills search <mot>)`);
+    return pack;
+  };
+
   if (sub === 'add') {
+    const packs = [];
+    const others = [];
+    for (const src of rest) {
+      const pack = packFor(src);
+      pack ? packs.push(pack) : others.push(src);
+    }
+    if (packs.length) {
+      const installed = installedNow();
+      const ids = [...new Set(packs.flatMap((p) => packStatus(p, installed).missing.map((e) => e.id)))];
+      for (const p of packs) console.log(color.muted(`  pack ${p.label} : ${p.members.length} skills, ${packStatus(p, installed).missing.length} à installer`));
+      if (ids.length) {
+        console.log();
+        await installIds(ids, args);
+      } else console.log(`  ${OK} déjà installé en entier`);
+      if (!others.length) return;
+    }
     const opts = makeOptions(args);
     const all = [];
-    for (const src of rest) {
+    for (const src of others) {
       process.stdout.write(color.muted(`  ${src}… `));
       try {
         const r = await installAny(src, opts);
@@ -225,6 +271,15 @@ export async function libraryCommand(args) {
   }
 
   if (sub === 'info') {
+    const pack = rest[0] ? packFor(rest[0]) : null;
+    if (pack) {
+      const installed = installedNow();
+      const st = packStatus(pack, installed);
+      console.log(`${color.bold(color.accent('pack:' + pack.id))} ${color.muted(`${pack.label} · ${st.total} skills · ${st.installed} installé(s)`)}\n`);
+      for (const e of pack.members) console.log(`  ${installed.has(e.id) ? OK : ' '} ${pad(color.text(e.id), 40)} ${pad(color.muted(groupLabel(e.group)), 34)} ${color.muted(e.repo || '')}`);
+      console.log(color.muted(`\n  installer ce qui manque : hub-cli skills add pack:${pack.id}`));
+      return;
+    }
     const e = getEntry(rest[0] || '');
     if (!e) throw new Error(`Pas dans le catalogue : ${rest[0] || '(vide)'} (cherche avec : hub-cli skills search <mot>)`);
     const inst = installedMeta(e.id);
@@ -266,4 +321,4 @@ export async function libraryCommand(args) {
   return false;
 }
 
-export { needCatalog, searchCatalog, getEntry, groupLabel };
+export { needCatalog, searchCatalog, getEntry, groupLabel, packsOf };

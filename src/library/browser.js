@@ -2,6 +2,7 @@ import readline from 'node:readline';
 import { color, theme } from '../ui/theme.js';
 import { glyph, cols as termCols } from '../ui/layout.js';
 import { GROUPS, OTHER } from './classify.js';
+import { collapseToPacks, isPack, packIndex, packStatus } from '../features/skill-packs.js';
 
 // Navigateur interactif de la bibliothèque : groupes → liste de skills → cases à cocher → installer.
 // Tout est en fonctions pures (état + touche → nouvel état ; état → lignes à afficher) pour pouvoir les tester sans terminal.
@@ -30,16 +31,47 @@ export function clip(line, max) {
   return out + '\x1b[0m';
 }
 
-export function initialState({ entries, installedIds = new Set(), search, pageSize = 12 }) {
-  const counts = new Map();
-  for (const e of entries) counts.set(e.group, (counts.get(e.group) || 0) + 1);
-  const groups = [...GROUPS, OTHER].filter((g) => counts.get(g.id)).map((g) => ({ id: g.id, label: g.label, count: counts.get(g.id) }));
-  return { view: 'groups', total: entries.length, groups, gcursor: 0, group: null, query: '', list: [], cursor: 0, top: 0, selected: new Set(), installedIds, search, pageSize, result: null, notice: '' };
+// Une ligne = un skill seul, ou un pack (toute une famille : Adobe, Anima, Azure…), repéré par sa clé.
+export const rowKey = (row) => (isPack(row) ? `pack:${row.id}` : row.id);
+
+export function rowState(s, row) {
+  if (isPack(row)) return packStatus(row, s.installedIds).state;
+  return s.installedIds.has(row.id) ? 'all' : 'none';
 }
 
+// Skills à installer pour ces lignes : les membres manquants des packs, sans doublon.
+export function idsToInstall(s, rows) {
+  const ids = new Set();
+  for (const row of rows) {
+    if (isPack(row)) for (const e of packStatus(row, s.installedIds).missing) ids.add(e.id);
+    else if (!s.installedIds.has(row.id)) ids.add(row.id);
+  }
+  return [...ids];
+}
+
+export function initialState({ entries, packs = [], installedIds = new Set(), search, pageSize = 12 }) {
+  const index = packIndex(packs);
+  const rowsByKey = new Map();
+  const keysByGroup = new Map();
+  for (const e of entries) {
+    const row = index.get(e.id) || e;
+    const key = rowKey(row);
+    rowsByKey.set(key, row);
+    if (!keysByGroup.has(e.group)) keysByGroup.set(e.group, new Set());
+    keysByGroup.get(e.group).add(key);
+  }
+  const groups = [...GROUPS, OTHER].filter((g) => keysByGroup.get(g.id)).map((g) => ({ id: g.id, label: g.label, count: keysByGroup.get(g.id).size }));
+  const packCount = [...rowsByKey.values()].filter(isPack).length;
+  return { view: 'groups', total: rowsByKey.size, skills: entries.length, packCount, groups, gcursor: 0, group: null, query: '', list: [], cursor: 0, top: 0, selected: new Set(), installedIds, search, index, rowsByKey, pageSize, result: null, notice: '' };
+}
+
+// Un membre trouvé (par son nom, dans n'importe quel groupe) fait apparaître son pack entier.
 function refilter(s) {
-  const list = s.search(s.query, s.group);
-  return { ...s, list, cursor: 0, top: 0 };
+  const list = collapseToPacks(s.search(s.query, s.group), s.index || new Map());
+  const q = s.query.trim().toLowerCase();
+  if (q) list.sort((a, b) => Number(b.id.toLowerCase() === q || b.label?.toLowerCase() === q) -
+    Number(a.id.toLowerCase() === q || a.label?.toLowerCase() === q));
+  return { ...s, list, cursor: 0, top: 0, notice: '' };
 }
 
 function clampScroll(s) {
@@ -82,26 +114,29 @@ export function reduce(s, key) {
   if (name === 'backspace') return refilter({ ...s, query: s.query.slice(0, -1) });
   if (name === 'space' || (key.sequence === ' ' && !key.ctrl)) {
     const cur = s.list[s.cursor];
-    if (!cur || s.installedIds.has(cur.id)) return s;
+    if (!cur || rowState(s, cur) === 'all') return s;
+    const k = rowKey(cur);
     const selected = new Set(s.selected);
-    selected.has(cur.id) ? selected.delete(cur.id) : selected.add(cur.id);
+    selected.has(k) ? selected.delete(k) : selected.add(k);
     return clampScroll({ ...s, selected, cursor: s.cursor + 1 });
   }
   if (key.ctrl && name === 'a') {
     const selected = new Set(s.selected);
-    for (const e of s.list.slice(0, 500)) if (!s.installedIds.has(e.id)) selected.add(e.id);
+    for (const row of s.list.slice(0, 500)) if (rowState(s, row) !== 'all') selected.add(rowKey(row));
     return { ...s, selected, notice: s.list.length > 500 ? 'les 500 premiers sont cochés' : '' };
   }
   if (key.ctrl && name === 'x') return { ...s, selected: new Set() };
   if (name === 'return') {
-    const ids = [...s.selected];
-    if (!ids.length) {
+    let rows = [...s.selected].map((k) => s.rowsByKey?.get(k) || s.list.find((r) => rowKey(r) === k)).filter(Boolean);
+    if (!rows.length) {
       const cur = s.list[s.cursor];
       if (!cur) return s;
-      if (s.installedIds.has(cur.id)) return { ...s, notice: `« ${cur.id} » est déjà installé` };
-      ids.push(cur.id);
+      if (rowState(s, cur) === 'all') return { ...s, notice: isPack(cur) ? `Le pack ${cur.label} est déjà installé en entier` : `« ${cur.id} » est déjà installé` };
+      rows = [cur];
     }
-    return { ...s, result: { action: 'install', ids } };
+    const ids = idsToInstall(s, rows);
+    if (!ids.length) return { ...s, notice: 'Tout ce qui est coché est déjà installé' };
+    return { ...s, result: { action: 'install', ids, packs: rows.filter(isPack).map((p) => p.id) } };
   }
   if (printable) return refilter({ ...s, query: s.query + key.sequence });
   return s;
@@ -115,7 +150,8 @@ export function render(s, opts = {}) {
 function renderLines(s, { cols }) {
   const g = glyph();
   const out = [];
-  const title = s.view === 'groups' ? `Bibliothèque de skills · ${s.total} skills` : `${s.group ? (s.groups.find((x) => x.id === s.group) || {}).label : 'Tout le catalogue'} · ${s.list.length} résultat(s)`;
+  const packs = s.packCount ? ` (${s.packCount} packs)` : '';
+  const title = s.view === 'groups' ? `Bibliothèque de skills · ${s.skills ?? s.total} skills${packs}` : `${s.group ? (s.groups.find((x) => x.id === s.group) || {}).label : 'Tout le catalogue'} · ${s.list.length} résultat(s)`;
   out.push(color.accent(g.h.repeat(3)) + ' ' + color.bold(color.text(title)) + ' ' + color.muted(g.h.repeat(Math.max(3, cols - title.length - 5))));
   if (s.view === 'groups') {
     out.push('');
@@ -137,30 +173,47 @@ function renderLines(s, { cols }) {
   page.forEach((e, i) => {
     const idx = s.top + i;
     const on = idx === s.cursor;
-    const sel = s.selected.has(e.id);
-    const done = s.installedIds.has(e.id);
-    const box = done ? color.ok(theme.ascii ? 'v' : '✓') : sel ? color.accent(theme.ascii ? 'x' : '◉') : color.muted(theme.ascii ? 'o' : '○');
-    const name = fit(e.id, nameW);
-    out.push(`  ${on ? color.accent(g.prompt) : ' '} ${box} ${on ? color.bold(color.accent(name)) : done ? color.muted(name) : color.text(name)} ${color.muted(fit(e.description, descW))}`);
+    const sel = s.selected.has(rowKey(e));
+    const state = rowState(s, e);
+    const done = state === 'all';
+    const box = done ? color.ok(theme.ascii ? 'v' : '✓') : sel ? color.accent(theme.ascii ? 'x' : '◉') : state === 'partial' ? color.warn(theme.ascii ? '~' : '◐') : color.muted(theme.ascii ? 'o' : '○');
+    let label = e.id;
+    if (isPack(e)) {
+      const st = packStatus(e, s.installedIds);
+      label = `${e.label} · pack ${st.installed ? `${st.installed}/${st.total}` : st.total}`;
+    }
+    const name = fit(label, nameW);
+    const description = isPack(e) ? e.members.map((member) => member.id.startsWith(e.id + '-') ? member.id.slice(e.id.length + 1) : member.id).join(' · ') : e.description;
+    out.push(`  ${on ? color.accent(g.prompt) : ' '} ${box} ${on ? color.bold(color.accent(name)) : done ? color.muted(name) : color.text(name)} ${color.muted(fit(description, descW))}`);
   });
   for (let i = page.length; i < s.pageSize; i++) out.push('');
   const cur = s.list[s.cursor];
   out.push(color.muted(g.h.repeat(cols)));
-  if (cur) {
+  if (cur && isPack(cur)) {
+    const st = packStatus(cur, s.installedIds);
+    const repos = [...new Set(cur.members.map((e) => e.repo).filter(Boolean))];
+    out.push(`  ${color.accent2('pack ' + cur.label)} ${color.muted(`· ${st.total} skills · ${st.installed} installé(s)${repos.length ? ` · ${repos.length} source(s) : ${repos.join(', ')}` : ''}`)}`);
+    // Les membres qui correspondent à la recherche passent devant : on voit pourquoi le pack est là
+    const q = s.query.toLowerCase().trim();
+    const hit = (e) => q && `${e.id} ${e.description || ''}`.toLowerCase().includes(q);
+    const members = [...cur.members.filter(hit), ...cur.members.filter((e) => !hit(e))];
+    out.push('  ' + color.text(fit(members.map((e) => e.id).join(', '), cols - 4)));
+  } else if (cur) {
     out.push(`  ${color.accent2(cur.repo)} ${color.muted('· licence ' + cur.license + (cur.variants > 1 ? ` · ${cur.variants} variantes fusionnées` : ''))}`);
     out.push('  ' + color.text(fit(cur.description, cols - 4)));
   } else out.push('', '');
-  const help = `  ↑↓ · espace cocher · ctrl+a tout · entrée installer${s.selected.size ? ` (${s.selected.size})` : ''} · échap retour`;
+  const help = `  ↑↓ · espace cocher · ctrl+a tout · entrée installer${s.selected.size ? ` (${s.selected.size})` : cur && isPack(cur) ? ' le pack' : ''} · échap retour`;
   out.push(s.notice ? '  ' + color.warn(fit(s.notice, cols - 4).trimEnd()) : color.muted(fit(help, cols - 1).trimEnd()));
   return out;
 }
 
-// Lance le navigateur dans le terminal. Renvoie { action: 'install', ids } ou { action: 'quit' }.
-export function runBrowser({ entries, installedIds, search }) {
+// Lance le navigateur dans le terminal. Renvoie { action: 'install', ids, packs } ou { action: 'quit' }.
+// ids : un id par skill (les membres manquants des packs cochés), installés ensuite un par un avec leur contrôle de sécurité.
+export function runBrowser({ entries, packs, installedIds, search }) {
   return new Promise((resolve) => {
     if (!process.stdin.isTTY || !process.stdout.isTTY) return resolve({ action: 'quit', reason: 'pas de terminal interactif' });
     const rowsAvail = () => Math.max(8, (process.stdout.rows || 30) - 9);
-    let state = initialState({ entries, installedIds, search, pageSize: rowsAvail() });
+    let state = initialState({ entries, packs, installedIds, search, pageSize: rowsAvail() });
     readline.emitKeypressEvents(process.stdin);
     process.stdin.setRawMode(true);
     process.stdin.resume();

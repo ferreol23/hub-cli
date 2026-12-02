@@ -154,7 +154,8 @@ export function buildIndex() {
 }
 
 let cache = null;
-export function loadIndex() {
+export function loadIndex({ refresh = false } = {}) {
+  if (refresh) cache = null;
   if (cache) return cache;
   cache = readJson(INDEX_FILE, null);
   return cache;
